@@ -26,9 +26,14 @@ A personal portfolio tracker for Slovak investors who use **XTB** and **Trading 
 
 Checked against real exports: per fully closed ticker, realized P/L matches XTB's own Profit/Loss to the cent. It matches Trading 212's Result minus exactly the FX fees, which Trading 212 leaves out.
 
-## Privacy
+## Privacy, modes and installation
 
-No backend and no account. Files are parsed in the browser and the data stays in `localStorage` on the device. The public demo uses generated data. Price history for TWR comes from your own published Google Sheet, which holds only tickers and prices.
+No backend and no account. Files are parsed in the browser and the data stays in `localStorage` on the device.
+
+- **Public page = demo only.** Visitors see a generated sample portfolio; nothing is read from or written to storage.
+- **Full app on own devices.** Opening the private link once (`?app=1`) switches that device to the full app for good. It installs as a PWA ("My Tracker") on Windows, Android and iOS and works offline.
+- **Profiles.** Besides your own portfolio you can load a friend's portfolio from the file they share (read-only, as of its date). Nothing is synced through a server.
+- Price history for TWR comes from your own published Google Sheet, which holds only tickers and prices.
 
 ## Code
 

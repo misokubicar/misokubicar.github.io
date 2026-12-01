@@ -10,10 +10,47 @@
   <!-- Inline SVG Favicon (safe percent-encoded) -->
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f0f13' stroke='%233b82f6' stroke-width='3'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23f4f4f6' font-family='system-ui,sans-serif' font-weight='700' font-size='28'%3EMK%3C/text%3E%3C/svg%3E" />
 
-  <!-- Open Graph metadata -->
+  <link rel="canonical" href="https://misokubicar.github.io/" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+
+  <!-- Social preview (Facebook, Instagram, LinkedIn, X) -->
   <meta property="og:title" content="Michal Kubičár | Business Informatics @ FEI TUKE" />
-  <meta property="og:description" content="At the intersection of business, IT, systems thinking, and fundamental equity investing." />
-  <meta property="og:type" content="website" />
+  <meta property="og:description" content="Business and IT student focused on project coordination, process modeling (BPMN) and data analysis. Fundamental equity investor." />
+  <meta property="og:type" content="profile" />
+  <meta property="og:url" content="https://misokubicar.github.io/" />
+  <meta property="og:site_name" content="Michal Kubičár" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:image" content="https://misokubicar.github.io/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Michal Kubičár, Business Informatics @ FEI TUKE" />
+  <meta property="profile:first_name" content="Michal" />
+  <meta property="profile:last_name" content="Kubičár" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Michal Kubičár | Business Informatics @ FEI TUKE" />
+  <meta name="twitter:description" content="Business and IT student focused on project coordination, process modeling (BPMN) and data analysis." />
+  <meta name="twitter:image" content="https://misokubicar.github.io/og-image.png" />
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Person",
+    "name": "Michal Kubičár",
+    "url": "https://misokubicar.github.io/",
+    "image": "https://misokubicar.github.io/og-image.png",
+    "jobTitle": "Business Informatics student",
+    "affiliation": { "@type": "CollegeOrUniversity", "name": "Faculty of Electrical Engineering and Informatics, Technical University of Košice (FEI TUKE)" },
+    "address": { "@type": "PostalAddress", "addressLocality": "Košice", "addressCountry": "SK" },
+    "knowsAbout": ["Project management", "BPMN", "Data analysis", "Equity investing"],
+    "sameAs": [
+      "https://www.linkedin.com/in/michal-kubi%C4%8D%C3%A1r",
+      "https://github.com/misokubicar",
+      "https://www.instagram.com/misokubicar",
+      "https://www.threads.net/@misokubicar",
+      "https://www.facebook.com/profile.php?id=100027449094053"
+    ]
+  }
+  </script>
 
   <!-- Google Fonts: Inter & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -858,7 +895,7 @@
 
     <!-- 1. TOP UTILITY PILL -->
     <header class="utility-wrap reveal" aria-label="Local time">
-      <div class="utility-pill" aria-live="polite">
+      <div class="utility-pill">
         <span class="live-dot" aria-hidden="true"></span>
         <span>Košice, SK</span>
         <span aria-hidden="true">·</span>
@@ -1022,18 +1059,19 @@
                 <span class="badge">Personal Project</span>
               </div>
               <p class="card-text">
-                Browser app for XTB and Trading 212 exports. Matches every sale to its purchase lot (FIFO), tracks the Slovak 1-year tax-exemption test lot by lot, and reports dividends after withholding tax and the money-weighted return (XIRR). No data leaves the browser.
+                Private portfolio tracker I built for my own investing. Imports XTB and Trading 212 exports, matches every sale to its purchase lot (FIFO), tracks the Slovak 1-year tax-exemption test lot by lot and prepares the figures for the tax return. Also covers dividends, time-weighted return (TWR) and XIRR. Installs as an app; data never leaves the device.
               </p>
             </div>
             <div class="tag-row">
               <span class="mono-tag">XTB / T212 import</span>
               <span class="mono-tag">FIFO</span>
               <span class="mono-tag">1-Year Tax Test</span>
-              <span class="mono-tag">XIRR</span>
+              <span class="mono-tag">TWR / XIRR</span>
+              <span class="mono-tag">PWA</span>
             </div>
             <div class="project-links">
-              <a class="btn btn-primary" href="fifo-tracker/?demo=1">
-                Open the app
+              <a class="btn btn-primary" href="fifo-tracker/?demo=1&amp;lang=en">
+                View live demo
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
               </a>
               <a class="btn btn-secondary" href="https://github.com/misokubicar/misokubicar.github.io/tree/main/fifo-tracker" target="_blank" rel="noopener noreferrer">Source code</a>

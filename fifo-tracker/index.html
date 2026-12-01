@@ -6,6 +6,11 @@
   <title>FIFO Portfolio &amp; Dividend Tracker</title>
   <meta name="description" content="FIFO tracker pre XTB a Trading 212: 1-ročný časový test, dane z predaja a dividendy. Beží v prehliadači, dáta sa nikam neodosielajú." />
   <meta name="theme-color" content="#060608" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="My Tracker" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <meta property="og:title" content="FIFO Portfolio & Dividend Tracker" />
   <meta property="og:description" content="FIFO lots, the Slovak 1-year holding test and dividends for XTB and Trading 212 exports. Runs entirely in the browser." />
   <meta property="og:type" content="website" />
@@ -14,13 +19,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=5" />
+  <link rel="stylesheet" href="styles.css?v=9" />
 
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-  <script defer src="i18n.js?v=5"></script>
-  <script defer src="engine.js?v=5"></script>
-  <script defer src="demo.js?v=5"></script>
-  <script defer src="app.js?v=5"></script>
+  <script defer src="i18n.js?v=9"></script>
+  <script defer src="engine.js?v=9"></script>
+  <script defer src="demo.js?v=9"></script>
+  <script defer src="app.js?v=9"></script>
 </head>
 <body>
   <header class="topbar">
@@ -39,7 +44,12 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <button type="button" class="btn btn-ghost btn-sm" id="refreshBtn" data-action="refresh-prices" hidden>
+        <select class="input input-sm profile-sel full-only" id="profileSel" data-change="profile" data-i18n-aria="prof.switch" hidden></select>
+        <button type="button" class="btn btn-primary btn-sm full-only" id="installBtn" data-action="install-app" hidden>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+          <span data-i18n="inst.button"></span>
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm full-only" id="refreshBtn" data-action="refresh-prices" hidden>
           <svg id="refreshIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>
           <span data-i18n="action.refresh">Obnoviť ceny</span>
         </button>
@@ -51,8 +61,14 @@
   <main id="main" class="wrap">
     <section id="demoBanner" class="banner" hidden>
       <span class="live-dot" aria-hidden="true"></span>
-      <p data-i18n="demo.banner"></p>
-      <button type="button" class="btn btn-secondary btn-sm" data-action="clear-demo" data-i18n="demo.clear"></button>
+      <p id="demoBannerText"></p>
+      <button type="button" class="btn btn-secondary btn-sm full-only" data-action="clear-demo" data-i18n="demo.clear"></button>
+    </section>
+
+    <section id="profileBanner" class="banner banner-profile" hidden>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="7" r="4"/></svg>
+      <p id="profileBannerText"></p>
+      <button type="button" class="btn btn-secondary btn-sm" data-action="profile-me" data-i18n="prof.backToMine"></button>
     </section>
 
     <!-- Empty state -->
@@ -77,6 +93,10 @@
     </section>
 
     <div id="app" hidden>
+      <div class="alert alert-row full-only" id="priceWarn" role="status" hidden>
+        <span id="priceWarnText"></span>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="goto-prices" data-i18n="warn.pricesBtn"></button>
+      </div>
       <!-- KPIs -->
       <section class="kpis" aria-label="KPI">
         <article class="kpi">
@@ -119,7 +139,7 @@
         <button type="button" role="tab" class="tab" id="tab-tax" aria-controls="panel-tax" data-tab="tax" data-i18n="tab.tax"></button>
         <button type="button" role="tab" class="tab" id="tab-dividends" aria-controls="panel-dividends" data-tab="dividends" data-i18n="tab.dividends"></button>
         <button type="button" role="tab" class="tab" id="tab-data" aria-controls="panel-data" data-tab="data" data-i18n="tab.data"></button>
-        <button type="button" role="tab" class="tab" id="tab-prices" aria-controls="panel-prices" data-tab="prices" data-i18n="tab.prices"></button>
+        <button type="button" role="tab" class="tab full-only own-only" id="tab-prices" aria-controls="panel-prices" data-tab="prices" data-i18n="tab.prices"></button>
       </nav>
 
       <!-- Overview -->
@@ -137,7 +157,9 @@
 
           <div class="span-5 stack">
             <article class="card">
-              <h3 class="mini-title" data-i18n="ov.brokers"></h3>
+              <h3 class="mini-title" data-i18n="ov.assetType"></h3>
+              <div id="typeSplit"></div>
+              <h3 class="mini-title spaced" data-i18n="ov.brokers"></h3>
               <div id="brokerSplit"></div>
               <h3 class="mini-title spaced" data-i18n="ov.taxTest"></h3>
               <div id="taxSplit"></div>
@@ -177,6 +199,12 @@
               </div>
               <div class="filters">
                 <span class="pill" id="posCount"></span>
+                <select class="input" id="posType" data-input="posType" data-i18n-aria="type.label">
+                <option value="ALL" data-i18n="type.all"></option>
+                <option value="stock" data-i18n="type.stock"></option>
+                <option value="etf" data-i18n="type.etf"></option>
+                <option value="crypto" data-i18n="type.crypto"></option>
+              </select>
                 <button type="button" class="btn btn-secondary btn-sm" id="expandAll" data-action="expand-all"></button>
               </div>
             </header>
@@ -269,6 +297,12 @@
               <button type="button" class="seg" data-action="tick-filter" data-f="OPEN" data-i18n="tick.open"></button>
               <button type="button" class="seg" data-action="tick-filter" data-f="CLOSED" data-i18n="tick.closed"></button>
             </div>
+            <select class="input" id="tickType" data-input="tickType" data-i18n-aria="type.label">
+                <option value="ALL" data-i18n="type.all"></option>
+                <option value="stock" data-i18n="type.stock"></option>
+                <option value="etf" data-i18n="type.etf"></option>
+                <option value="crypto" data-i18n="type.crypto"></option>
+              </select>
           </header>
           <div class="table-wrap">
             <table class="rt">
@@ -303,6 +337,12 @@
                 <option value="ALL" data-i18n="lots.allBrokers"></option>
                 <option value="XTB">XTB</option>
                 <option value="T212">Trading 212</option>
+              </select>
+              <select class="input" id="lotsType" data-input="lotsType" data-i18n-aria="type.label">
+                <option value="ALL" data-i18n="type.all"></option>
+                <option value="stock" data-i18n="type.stock"></option>
+                <option value="etf" data-i18n="type.etf"></option>
+                <option value="crypto" data-i18n="type.crypto"></option>
               </select>
             </div>
           </header>
@@ -455,7 +495,7 @@
             <div class="span-5"><ul class="fc-list" id="fcList"></ul></div>
           </div>
         </article>
-        <article class="card">
+        <article class="card full-only own-only">
           <header class="card-head wrap-head">
             <div>
               <h3 data-i18n="div.add"></h3>
@@ -502,7 +542,7 @@
       <!-- Import & trades -->
       <section class="panel" id="panel-data" role="tabpanel" aria-labelledby="tab-data" hidden>
         <div class="grid">
-          <article class="card span-7">
+          <article class="card span-7 full-only own-only">
             <h2 data-i18n="data.importTitle"></h2>
             <p class="muted" data-i18n="data.importText"></p>
             <button type="button" class="dropzone" data-action="import" data-dropzone>
@@ -523,7 +563,7 @@
             </div>
           </article>
 
-          <article class="card span-5">
+          <article class="card span-5 full-only own-only">
             <h2 data-i18n="data.manualTitle"></h2>
             <p class="muted" data-i18n="data.manualText"></p>
             <form id="txForm" class="form-grid cols-2" novalidate>
@@ -539,6 +579,32 @@
               <label class="field"><span data-i18n="data.price"></span><input class="input" type="text" inputmode="decimal" id="txPrice" placeholder="121.30" required /></label>
               <div class="field span-all"><button type="submit" class="btn btn-primary btn-block" data-i18n="data.add"></button></div>
             </form>
+          </article>
+
+          <article class="card span-7 full-only" id="profilesCard">
+            <h2 data-i18n="prof.title"></h2>
+            <p class="muted" data-i18n="prof.text"></p>
+            <div class="form-grid cols-2 prof-me">
+              <label class="field"><span data-i18n="prof.myName"></span><input class="input" type="text" id="myName" data-change="my-name" autocomplete="off" maxlength="40" /></label>
+              <div class="field"><span aria-hidden="true">&nbsp;</span><button type="button" class="btn btn-primary" data-action="share-mine" data-i18n="prof.share"></button></div>
+            </div>
+            <h3 class="mini-title spaced" data-i18n="prof.list"></h3>
+            <ul class="prof-list" id="profList"></ul>
+            <div class="btn-row"><button type="button" class="btn btn-secondary btn-sm" data-action="add-friend" data-i18n="prof.add"></button></div>
+            <p class="help" data-i18n="prof.privacy"></p>
+          </article>
+
+          <article class="card span-5 full-only" id="installCard">
+            <h2 data-i18n="inst.title"></h2>
+            <p class="muted" data-i18n="inst.text"></p>
+            <div class="inst-link"><code id="appLink"></code><button type="button" class="btn btn-secondary btn-sm" data-action="copy-link" data-i18n="inst.copy"></button></div>
+            <div class="qr-box" id="qrBox" aria-hidden="true"></div>
+            <ol class="howto">
+              <li data-i18n="inst.pc"></li>
+              <li data-i18n="inst.android"></li>
+              <li data-i18n="inst.ios"></li>
+            </ol>
+            <p class="help" data-i18n="inst.note"></p>
           </article>
 
           <article class="card span-12 flush">
@@ -571,7 +637,7 @@
       </section>
 
       <!-- Prices -->
-      <section class="panel" id="panel-prices" role="tabpanel" aria-labelledby="tab-prices" hidden>
+      <section class="panel full-only own-only" id="panel-prices" role="tabpanel" aria-labelledby="tab-prices" hidden>
         <article class="card">
           <h2 data-i18n="prices.title"></h2>
           <p class="muted" data-i18n="prices.text"></p>
@@ -594,6 +660,7 @@
                   <th data-i18n="prices.colCurrency"></th>
                   <th data-i18n="prices.colDivider"></th>
                   <th data-i18n="prices.colFormula"></th>
+                  <th data-i18n="prices.colType"></th>
                   <th data-i18n="prices.colSector"></th>
                 </tr>
               </thead>
@@ -659,6 +726,7 @@
 
   <input type="file" id="fileInput" accept=".csv,.xlsx,.xls" multiple hidden />
   <input type="file" id="restoreInput" accept=".json,application/json" hidden />
+  <input type="file" id="friendInput" accept=".json,application/json" hidden />
 
   <dialog id="confirmDialog" class="dialog">
     <form method="dialog">

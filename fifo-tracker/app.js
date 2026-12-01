@@ -8,6 +8,11 @@
   const STORAGE_KEY = 'fifo-tracker:v3';
   const LANG_KEY = 'fifo-tracker:lang';
   const TAB_KEY = 'fifo-tracker:tab';
+  const MODE_KEY = 'fifo-tracker:mode';
+  const PROFILES_KEY = 'fifo-tracker:profiles';
+  // The private link that switches a device to the full app (data still stays on that device).
+  const APP_URL = 'https://misokubicar.github.io/fifo-tracker/?app=1';
+  const QR_LIB = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
   const V2_KEYS = {
     TXS: 'fifo_tracker_v2_txs',
     DIVS: 'fifo_tracker_v2_divs',
@@ -52,6 +57,12 @@
   let calc = null;
   let storageWarned = false;
   let showAppWhenEmpty = false;
+  // 'demo' = public showcase (generated data, nothing stored); 'full' = the real app on own devices.
+  let mode = 'full';
+  // Several portfolios on one device: 'me' plus friends' portfolios loaded from their backups.
+  let profiles = { active: 'me', list: [{ id: 'me', name: '' }] };
+  let deferredInstall = null;
+  let friendTarget = null;
   let lastImportResults = null;
   const charts = {};
   const ui = {
@@ -60,6 +71,9 @@
     lotsSearch: '',
     expanded: new Set(),
     lotsBroker: 'ALL',
+    lotsType: 'ALL',
+    posType: 'ALL',
+    tickType: 'ALL',
     taxYear: 'ALL',
     divYear: 'ALL',
     txSearch: '',
@@ -147,16 +161,25 @@
   const plClass = (v) => (v > 0.004 ? 'gain' : v < -0.004 ? 'loss' : 'flat');
   // Plain number for editable inputs, with the decimal separator people type in that language.
   // Slovak plural forms: 1 → .one, 2–4 → .few, else the base key (English falls back the same way).
-  const pluralKey = (base, n) => (n === 1 && I18N.t(ui.lang, `${base}.one`) !== `${base}.one` ? `${base}.one`
-    : n >= 2 && n <= 4 ? `${base}.few` : base);
+  const pluralKey = (base, n) => {
+    const pick = n === 1 ? `${base}.one` : n >= 2 && n <= 4 ? `${base}.few` : base;
+    return I18N.has(ui.lang, pick) ? pick : base;
+  };
+  const plural = (base, n, vars) => I18N.t(ui.lang, pluralKey(base, n), { n, ...(vars || {}) });
   const localNum = (v) => (ui.lang === 'sk' ? String(v).replace('.', ',') : String(v));
 
   // ---------------------------------------------------------------------------
   // Persistence
   // ---------------------------------------------------------------------------
 
+  const dataKey = (id) => (id === 'me' ? STORAGE_KEY : `${STORAGE_KEY}:${id}`);
+  const activeProfile = () => profiles.list.find((p) => p.id === profiles.active) || profiles.list[0];
+  const isReadonly = () => mode === 'full' && activeProfile().readonly === true;
+
   function save() {
-    const ok = safeSet(STORAGE_KEY, JSON.stringify(data));
+    if (mode === 'demo') return; // the public showcase never writes to storage
+    if (isReadonly()) return; // a friend's portfolio is only replaced by loading their newer file
+    const ok = safeSet(dataKey(profiles.active), JSON.stringify(data));
     if (!ok && !storageWarned) {
       storageWarned = true;
       toast(t('toast.storageFail'), 'warning');
@@ -295,7 +318,8 @@
   }
 
   function load() {
-    const raw = safeGet(STORAGE_KEY);
+    data = emptyData();
+    const raw = safeGet(dataKey(profiles.active));
     if (raw) {
       try {
         data = normalizeData(JSON.parse(raw));
@@ -305,7 +329,7 @@
       }
     }
     // One-time migration from the v2 single-file app (same origin only).
-    const v2 = safeGet(V2_KEYS.TXS);
+    const v2 = profiles.active === 'me' ? safeGet(V2_KEYS.TXS) : null;
     if (v2) {
       try {
         const parse = (k, fallback) => JSON.parse(safeGet(k) || fallback);
@@ -422,10 +446,28 @@
 
   function renderShell() {
     const empty = !hasData();
+    document.body.classList.toggle('mode-demo', mode === 'demo');
+    document.body.classList.toggle('profile-readonly', isReadonly());
     $('#emptyState').hidden = !empty;
     $('#app').hidden = empty && !showAppWhenEmpty;
     $('#demoBanner').hidden = !data.demo;
-    $('#refreshBtn').hidden = !data.googleSheetUrl && !data.settings.historyUrl;
+    $('#demoBannerText').textContent = t(mode === 'demo' ? 'demo.public' : 'demo.banner');
+    $('#refreshBtn').hidden = isReadonly() || (!data.googleSheetUrl && !data.settings.historyUrl);
+    $('#installBtn').hidden = mode !== 'full' || !deferredInstall;
+    const prof = activeProfile();
+    $('#profileBanner').hidden = !isReadonly();
+    if (isReadonly()) {
+      $('#profileBannerText').textContent = t('prof.viewing', { name: prof.name || t('prof.friendDefault'), date: prof.updatedAt ? fmtDate(prof.updatedAt) : '—' });
+    }
+    const sel = $('#profileSel');
+    sel.hidden = mode !== 'full' || profiles.list.length < 2;
+    sel.innerHTML = profiles.list.map((p) => `<option value="${esc(p.id)}">${esc(profileLabel(p))}</option>`).join('');
+    sel.value = profiles.active;
+  }
+
+  function profileLabel(p) {
+    if (p.id === 'me') return p.name ? t('prof.mineNamed', { name: p.name }) : t('prof.mine');
+    return p.name || t('prof.friendDefault');
   }
 
   function applyStaticI18n() {
@@ -449,9 +491,9 @@
   }
 
   function switchTab(tab, focus) {
-    if (!TABS.includes(tab)) tab = 'overview';
+    if (!TABS.includes(tab) || ((mode === 'demo' || isReadonly()) && tab === 'prices')) tab = 'overview';
     ui.tab = tab;
-    safeSet(TAB_KEY, tab);
+    if (mode === 'full') safeSet(TAB_KEY, tab);
     $$('.tab').forEach((btn) => {
       const active = btn.dataset.tab === tab;
       btn.setAttribute('aria-selected', String(active));
@@ -484,10 +526,28 @@
     el.classList.add(plClass(value));
   }
 
+  function renderPriceWarning() {
+    const warn = $('#priceWarn');
+    if (mode !== 'full' || data.demo || !calc.positions.length) {
+      warn.hidden = true;
+      return;
+    }
+    // A price is stale when it is only the last trade price, or older than 3 days.
+    const stale = calc.positions.filter((p) => p.priceSrc === 'trade' || !p.priceAt || E.daysBetween(p.priceAt, calc.today) > 3);
+    if (!stale.length) {
+      warn.hidden = true;
+      return;
+    }
+    const share = calc.summary.totalValue > 0 ? (sum(stale, (p) => p.marketValue) / calc.summary.totalValue) * 100 : 0;
+    $('#priceWarnText').textContent = t('warn.prices', { n: stale.length, all: calc.positions.length, pct: fmtPct1(share) });
+    warn.hidden = false;
+  }
+
   function renderKpis() {
+    renderPriceWarning();
     const s = calc.summary;
     $('#kpiValue').textContent = fmtEur(s.totalValue);
-    $('#kpiValueSub').textContent = t('kpi.valueSub', { positions: calc.positions.length, lots: calc.openLots.length });
+    $('#kpiValueSub').textContent = t('kpi.valueSub', { positions: plural('n.pos', calc.positions.length), lots: plural('n.lot', calc.openLots.length) });
     $('#kpiCost').textContent = fmtEur(s.totalCost);
 
     const un = $('#kpiUnrealized');
@@ -521,10 +581,14 @@
     return `<span class="broker ${cls}">${esc(broker === 'T212' ? 'T212' : broker)}</span>`;
   }
 
+  const typeOf = (ticker) => E.assetTypeOf(ticker, data.meta);
+  const typeMatches = (ticker, filter) => filter === 'ALL' || typeOf(ticker) === filter;
+
+  // Small badge next to a ticker: ETF / Krypto (stocks need no badge).
   function categoryBadge(ticker) {
-    const cat = data.meta[ticker] && data.meta[ticker].category;
-    if (!cat) return '';
-    return `<span class="cat">${esc(String(cat).toUpperCase().includes('ETF') ? 'ETF' : cat)}</span>`;
+    const type = typeOf(ticker);
+    if (type === 'stock') return '';
+    return `<span class="cat cat-${type}">${esc(t(`type.${type}Short`))}</span>`;
   }
 
   function emptyRow(cols, key) {
@@ -668,6 +732,7 @@
 
     // Broker split
     const brokers = Object.entries(summary.brokerValues).sort((a, b) => b[1] - a[1]);
+    $('#typeSplit').innerHTML = groupedSplit(positions, summary.totalValue, (p) => typeOf(p.ticker), (k) => t(`type.${k}`));
     $('#brokerSplit').innerHTML = splitBar(
       brokers.map(([b, v], i) => ({
         label: BROKER_NAMES[b] || b,
@@ -747,8 +812,9 @@
   }
 
   function renderPositionsTable() {
-    const { positions, summary } = calc;
-    $('#posCount').textContent = `${positions.length} · ${fmtEur(summary.totalValue)}`;
+    const positions = calc.positions.filter((p) => typeMatches(p.ticker, ui.posType));
+    $('#posType').value = ui.posType;
+    $('#posCount').textContent = `${positions.length} · ${fmtEur(sum(positions, (p) => p.marketValue))}`;
     const L = (k) => esc(t(k));
     $('#positionsBody').innerHTML = positions.length
       ? positions
@@ -769,7 +835,7 @@
               <td class="num" data-label="${L('col.qty')}">${esc(fmtQty(p.qty))}</td>
               <td class="num" data-label="${L('col.avgCost')}">${esc(fmtEur(p.avgCost))}</td>
               <td class="num" data-label="${L('col.price')}">
-                <input class="price-input" type="text" inputmode="decimal" value="${esc(localNum(E.round(p.currentPrice, 4)))}"
+                <input class="price-input" type="text" inputmode="decimal"${isReadonly() || mode === 'demo' ? ' disabled' : ''} value="${esc(localNum(E.round(p.currentPrice, 4)))}"
                   data-change="price" data-ticker="${esc(p.ticker)}" aria-label="${esc(`${t('col.price')} ${p.ticker}`)}" />
                 <span class="sub">${esc(srcLabel + srcDate)}</span>
               </td>
@@ -955,6 +1021,7 @@
   }
 
   async function fetchHistory(silent) {
+    const profileAtStart = profiles.active;
     const url = data.settings.historyUrl;
     if (!url) {
       if (!silent) toast(t('prices.enterUrl'), 'warning');
@@ -966,6 +1033,7 @@
       const res = await fetch(`${url}${sep}_ts=${Date.now()}`, { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const parsed = Papa.parse((await res.text()).replace(/^﻿/, ''), { header: true, skipEmptyLines: true });
+      if (profiles.active !== profileAtStart) return; // user switched portfolio meanwhile
       const h = E.parseHistory(parsed.data || [], (parsed.meta && parsed.meta.fields) || []);
       if (!h) throw new Error(t('hist.noRows'));
       data.history = { ...h, source: 'sheet' };
@@ -1072,7 +1140,8 @@
   function renderTickers() {
     $$('[data-action="tick-filter"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.f === ui.tickFilter)));
     const all = E.tickerPerformance(data.transactions, data.dividends, calc);
-    const rows = all.filter((r) => ui.tickFilter === 'ALL' || (ui.tickFilter === 'OPEN' ? r.open : !r.open));
+    $('#tickType').value = ui.tickType;
+    const rows = all.filter((r) => (ui.tickFilter === 'ALL' || (ui.tickFilter === 'OPEN' ? r.open : !r.open)) && typeMatches(r.ticker, ui.tickType));
     const L = (k) => esc(t(k));
     $('#tickBody').innerHTML = rows.length
       ? rows.map((r) => `
@@ -1120,7 +1189,7 @@
     const line = (label, value, cls, note) => `<div class="fl-row ${cls || ''}"><span>${esc(label)}${note ? `<small>${esc(note)}</small>` : ''}</span><strong>${esc(value)}</strong></div>`;
     const divRows = f.dividends.length
       ? `<div class="table-wrap bordered"><table class="rt compact"><thead><tr><th>${esc(t('file.country'))}</th><th class="num">${esc(t('col.gross'))}</th><th class="num">${esc(t('col.withheld'))}</th><th class="num">${esc(t('col.net'))}</th><th class="num">${esc(t('col.topup'))}</th></tr></thead><tbody>${
-        f.dividends.map((d) => `<tr><td class="cell-head" data-label="${esc(t('file.country'))}">${esc(d.country === '??' ? t('sec.unknown') : countryName(d.country))}<span class="sub">${esc(t('div.entries', { n: d.count }))}</span></td><td class="num" data-label="${esc(t('col.gross'))}">${esc(fmtEur(d.gross))}</td><td class="num" data-label="${esc(t('col.withheld'))}">${esc(fmtEur(d.tax))}</td><td class="num" data-label="${esc(t('col.net'))}">${esc(fmtEur(d.net))}</td><td class="num" data-label="${esc(t('col.topup'))}">${esc(fmtEur(d.topup))}</td></tr>`).join('')
+        f.dividends.map((d) => `<tr><td class="cell-head" data-label="${esc(t('file.country'))}">${esc(d.country === '??' ? t('sec.unknown') : countryName(d.country))}<span class="sub">${esc(plural('div.entries', d.count))}</span></td><td class="num" data-label="${esc(t('col.gross'))}">${esc(fmtEur(d.gross))}</td><td class="num" data-label="${esc(t('col.withheld'))}">${esc(fmtEur(d.tax))}</td><td class="num" data-label="${esc(t('col.net'))}">${esc(fmtEur(d.net))}</td><td class="num" data-label="${esc(t('col.topup'))}">${esc(fmtEur(d.topup))}</td></tr>`).join('')
       }</tbody></table></div>`
       : `<p class="muted small">${esc(t('div.empty'))}</p>`;
     const divTot = f.dividends.reduce((a, d) => ({ gross: a.gross + d.gross, tax: a.tax + d.tax, topup: a.topup + d.topup }), { gross: 0, tax: 0, topup: 0 });
@@ -1129,7 +1198,7 @@
         <section class="fl-sec">
           <h4>${esc(t('file.secTitle'))}</h4>
           <p class="help">${esc(t('file.secWhere'))}</p>
-          ${line(t('file.proceeds'), fmtEur(s.proceeds), '', t('file.count', { n: s.count }))}
+          ${line(t('file.proceeds'), fmtEur(s.proceeds), '', plural('file.count', s.count))}
           ${line(t('file.cost'), fmtEur(s.cost))}
           ${line(t('file.result'), fmtSignedEur(s.result), plClass(s.result))}
           ${line(t('file.exemption'), fmtEur(s.exemptionUsed), '', t('file.exemptionNote'))}
@@ -1148,7 +1217,7 @@
         <section class="fl-sec">
           <h4>${esc(t('file.intTitle'))}</h4>
           <p class="help">${esc(t('file.intWhere'))}</p>
-          ${line(t('file.intGross'), fmtEur(f.interest.gross), '', t('file.count', { n: f.interest.count }))}
+          ${line(t('file.intGross'), fmtEur(f.interest.gross), '', plural('div.entries', f.interest.count))}
           ${line(t('file.intWithheld'), fmtEur(f.interest.withheld))}
           ${line(t('file.intTax'), fmtEur(f.interest.skTax), 'fl-strong')}
         </section>
@@ -1315,7 +1384,7 @@
   function renderLots() {
     const search = ui.lotsSearch.trim().toUpperCase();
     const rows = calc.openLots.filter((l) =>
-      (!search || l.ticker.includes(search)) && (ui.lotsBroker === 'ALL' || l.broker === ui.lotsBroker));
+      (!search || l.ticker.includes(search)) && (ui.lotsBroker === 'ALL' || l.broker === ui.lotsBroker) && typeMatches(l.ticker, ui.lotsType));
     const L = (k) => esc(t(k));
     $('#lotsBody').innerHTML = rows.length
       ? rows
@@ -1374,7 +1443,7 @@
       stat(t('tax.exempt'), rep.exempt.pl, t('tax.flow', { p: fmtEur(rep.exempt.proceeds), c: fmtEur(rep.exempt.cost) }), 'accent-good'),
       stat(t('tax.taxable'), rep.taxable.pl, t('tax.flow', { p: fmtEur(rep.taxable.proceeds), c: fmtEur(rep.taxable.cost) }), 'accent-warn'),
       stat(t('tax.base'), rep.taxableBase, t('tax.baseSub')),
-      stat(t('tax.total'), rep.totalPL, t('tax.totalSub', { n: rep.rows.length })),
+      stat(t('tax.total'), rep.totalPL, plural('tax.totalSub', rep.rows.length)),
     ].join('');
 
     const L = (k) => esc(t(k));
@@ -1422,13 +1491,13 @@
         <span class="kpi-sub">${esc(sub)}</span>
       </article>`;
     $('#divStats').innerHTML = [
-      stat(t('div.gross'), rep.sum.gross, t('div.entries', { n: rep.rows.length })),
+      stat(t('div.gross'), rep.sum.gross, plural('div.entries', rep.rows.length)),
       stat(t('div.withheld'), rep.sum.tax, t('div.avgRate', { pct: fmtPct(rep.avgRatePct) })),
       stat(t('div.net'), rep.sum.net, t('div.netSub'), 'accent-good'),
       stat(t('div.topup'), rep.sum.topup, t('div.topupSub'), 'accent-warn'),
       (() => {
         const inc = data.income.filter((x) => ui.divYear === 'ALL' || x.date.startsWith(ui.divYear));
-        return stat(t('inc.title'), sum(inc, (x) => x.netEur), t('inc.sub', { n: inc.length, tax: fmtEur(sum(inc, (x) => x.taxEur)) }));
+        return stat(t('inc.title'), sum(inc, (x) => x.netEur), plural('inc.sub', inc.length, { tax: fmtEur(sum(inc, (x) => x.taxEur)) }));
       })(),
     ].join('');
 
@@ -1530,11 +1599,15 @@
   // ---------------------------------------------------------------------------
 
   function renderData() {
+    if (mode === 'full') {
+      renderProfiles();
+      renderInstallCard();
+    }
     const search = ui.txSearch.trim().toUpperCase();
     const rows = data.transactions
       .filter((tx) => !search || tx.ticker.includes(search) || tx.broker.toUpperCase().includes(search))
       .sort((a, b) => (b.ts || 0) - (a.ts || 0));
-    $('#txCount').textContent = t('data.txCount', { n: data.transactions.length });
+    $('#txCount').textContent = plural('data.txCount', data.transactions.length);
     const L = (k) => esc(t(k));
     const shown = rows.slice(0, 500);
     $('#txBody').innerHTML = shown.length
@@ -1561,11 +1634,17 @@
   async function handleFiles(fileList) {
     const files = Array.from(fileList || []);
     if (!files.length) return;
+    if (mode !== 'full' || isReadonly()) {
+      toast(t(mode !== 'full' ? 'imp.demoOnly' : 'imp.readonly'), 'warning');
+      return;
+    }
     if (data.demo) {
       data = { ...emptyData(), ...keptSettings() };
     }
     const results = [];
+    const profileAtStart = profiles.active;
     for (const file of files) {
+      if (profiles.active !== profileAtStart) break; // user switched portfolio meanwhile
       const ext = (file.name.split('.').pop() || '').toLowerCase();
       try {
         // XTB file names carry the account number (e.g. EUR_12345678_2006-01-01_...).
@@ -1611,6 +1690,7 @@
         results.push({ fileName: file.name, error: t('imp.error', { file: file.name, msg: err.message }) });
       }
     }
+    if (profiles.active !== profileAtStart) return;
     save();
     refresh();
     renderImportResults(results);
@@ -1748,10 +1828,15 @@
       if (m.category && (m.fromOpen || !cur.category)) next.category = m.category;
       if (m.currency) next.currency = m.currency;
       if (m.isin) next.isin = m.isin;
+      if (m.name) next.name = m.name;
       data.meta[ticker] = next;
     }
-    for (const [ticker, eur] of Object.entries(res.prices)) {
-      data.prices[ticker] = { eur, src: 'xtb', at: today };
+    for (const [ticker, eur] of Object.entries(staleSnapshot ? {} : res.prices)) {
+      // An XTB price is as old as the export (its end date), not the day it was imported.
+      const at = res.dateTo && res.dateTo <= today ? res.dateTo : today;
+      const cur = data.prices[ticker];
+      if (cur && cur.at && cur.at > at) continue; // keep any newer price (Google, manual or newer XTB)
+      data.prices[ticker] = { eur, src: 'xtb', at };
     }
     data.demo = false;
 
@@ -1901,6 +1986,7 @@
               <td data-label="${esc(t('prices.colCurrency'))}"><select class="input input-sm" data-change="gmap" data-field="currency" data-ticker="${T}" aria-label="${esc(`${t('prices.colCurrency')} ${ticker}`)}">${CURRENCIES.map((c) => `<option value="${c}"${cfg.currency === c ? ' selected' : ''}>${c}</option>`).join('')}</select></td>
               <td data-label="${esc(t('prices.colDivider'))}"><select class="input input-sm" data-change="gmap" data-field="divider" data-ticker="${T}" aria-label="${esc(`${t('prices.colDivider')} ${ticker}`)}"><option value="1"${cfg.divider === 1 ? ' selected' : ''}>1</option><option value="100"${cfg.divider === 100 ? ' selected' : ''}>100 (GBX)</option></select></td>
               <td data-label="${esc(t('prices.colFormula'))}"><code class="formula">${esc(E.googleFormula(i + 2, cfg.currency, cfg.divider))}</code></td>
+              <td data-label="${esc(t('prices.colType'))}"><select class="input input-sm" data-change="assettype" data-ticker="${T}" aria-label="${esc(`${t('prices.colType')} ${ticker}`)}">${['', 'stock', 'etf', 'crypto'].map((k) => `<option value="${k}"${((data.meta[ticker] && data.meta[ticker].assetType) || '') === k ? ' selected' : ''}>${esc(k ? t(`type.${k}`) : t('type.auto', { t: t(`type.${E.assetTypeOf(ticker, { [ticker]: { ...(data.meta[ticker] || {}), assetType: '' } })}`) }))}</option>`).join('')}</select></td>
               <td data-label="${esc(t('prices.colSector'))}"><select class="input input-sm" data-change="sector" data-ticker="${T}" aria-label="${esc(`${t('prices.colSector')} ${ticker}`)}">${SECTORS.map((k) => `<option value="${k}"${((data.meta[ticker] && data.meta[ticker].sector) || '') === k ? ' selected' : ''}>${esc(k ? t(`sec.${k}`) : t('sec.none'))}</option>`).join('')}</select></td>
             </tr>`;
         })
@@ -1991,6 +2077,7 @@
   }
 
   async function fetchSheetPrices(silent) {
+    const profileAtStart = profiles.active;
     if (!data.googleSheetUrl) {
       switchTab('prices');
       toast(t('prices.enterUrl'), 'info');
@@ -2004,6 +2091,7 @@
       const res = await fetch(`${data.googleSheetUrl}${sep}_ts=${Date.now()}`, { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const parsed = Papa.parse((await res.text()).replace(/^﻿/, ''), { header: true, skipEmptyLines: true });
+      if (profiles.active !== profileAtStart) return; // user switched portfolio meanwhile
       const today = E.localTodayIso();
       let updated = 0;
       (parsed.data || []).forEach((row) => {
@@ -2153,6 +2241,198 @@
     refresh();
   }
 
+
+  // ---------------------------------------------------------------------------
+  // Mode (public demo vs. full app), profiles, installation
+  // ---------------------------------------------------------------------------
+
+  function decideMode(params) {
+    if (params.get('mode') === 'demo') return 'demo'; // preview the public showcase
+    if (params.has('app')) {
+      safeSet(MODE_KEY, 'full');
+      return 'full';
+    }
+    if (window.location.protocol === 'file:') return 'full';
+    if (safeGet(MODE_KEY) === 'full') return 'full';
+    // A device that already keeps real data stays on the full app.
+    try {
+      const d = JSON.parse(safeGet(STORAGE_KEY) || 'null');
+      if (d && !d.demo && ((d.transactions || []).length || (d.dividends || []).length)) {
+        safeSet(MODE_KEY, 'full');
+        return 'full';
+      }
+    } catch (e) {
+      /* ignore */
+    }
+    if (/^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)) return 'full';
+    return 'demo';
+  }
+
+  function loadProfiles() {
+    try {
+      const p = JSON.parse(safeGet(PROFILES_KEY) || 'null');
+      if (p && Array.isArray(p.list)) {
+        profiles = {
+          active: typeof p.active === 'string' ? p.active : 'me',
+          list: p.list
+            .filter((x) => x && typeof x.id === 'string' && /^(me|p_[a-z0-9]+)$/.test(x.id))
+            .map((x) => ({ id: x.id, name: String(x.name || '').slice(0, 40), readonly: x.id !== 'me' && Boolean(x.readonly), updatedAt: isIsoDate(x.updatedAt) ? x.updatedAt.slice(0, 10) : '' })),
+        };
+      }
+    } catch (e) {
+      /* ignore */
+    }
+    if (!profiles.list.some((p) => p.id === 'me')) profiles.list.unshift({ id: 'me', name: '' });
+    if (!profiles.list.some((p) => p.id === profiles.active)) profiles.active = 'me';
+  }
+
+  function saveProfiles() {
+    safeSet(PROFILES_KEY, JSON.stringify(profiles));
+  }
+
+  function switchProfile(id) {
+    if (!profiles.list.some((p) => p.id === id) || id === profiles.active) return;
+    profiles.active = id;
+    saveProfiles();
+    load();
+    ui.expanded = new Set();
+    ui.simPos = '';
+    ui.simQty = '';
+    ui.simPrice = '';
+    lastImportResults = null;
+    $('#importResult').hidden = true;
+    showAppWhenEmpty = false;
+    refresh();
+    toast(t('prof.switched', { name: profileLabel(activeProfile()) }), 'info');
+  }
+
+  function renderProfiles() {
+    const me = profiles.list.find((p) => p.id === 'me');
+    const nameInput = $('#myName');
+    if (document.activeElement !== nameInput) nameInput.value = me.name || '';
+    $('#profList').innerHTML = profiles.list.map((p) => {
+      const active = p.id === profiles.active;
+      const status = p.id === 'me' ? t('prof.ownStatus') : t('prof.friendStatus', { date: p.updatedAt ? fmtDate(p.updatedAt) : '—' });
+      return `
+        <li>
+          <span class="prof-name">${esc(profileLabel(p))}<span class="sub">${esc(status)}</span></span>
+          ${active ? `<span class="pill">${esc(t('prof.active'))}</span>` : `<button type="button" class="btn btn-secondary btn-xs" data-action="profile-open" data-id="${esc(p.id)}">${esc(t('prof.open'))}</button>`}
+          ${p.id === 'me' ? '' : `<button type="button" class="btn btn-ghost btn-xs" data-action="profile-update" data-id="${esc(p.id)}">${esc(t('prof.update'))}</button>
+          <button type="button" class="btn btn-ghost btn-xs" data-action="profile-remove" data-id="${esc(p.id)}">${esc(t('prof.remove'))}</button>`}
+        </li>`;
+    }).join('');
+  }
+
+  const slug = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'portfolio';
+
+  // A backup of MY portfolio with my name on it, for a friend to load as a profile.
+  function shareMine() {
+    const me = profiles.list.find((p) => p.id === 'me');
+    if (!me.name) {
+      toast(t('prof.needName'), 'warning');
+      $('#myName').focus();
+      return;
+    }
+    const own = profiles.active === 'me' ? data : normalizeData(JSON.parse(safeGet(dataKey('me')) || '{}'));
+    const payload = { ...own, owner: me.name, exportedAt: new Date().toISOString(), app: 'fifo-tracker', shared: true };
+    download(`portfolio-${slug(me.name)}-${E.localTodayIso()}.json`, JSON.stringify(payload), 'application/json');
+    toast(t('prof.shared'), 'success');
+  }
+
+  function importFriend(file) {
+    if (!file) return;
+    file.text()
+      .then((text) => {
+        const parsed = JSON.parse(text);
+        if (!parsed || !Array.isArray(parsed.transactions)) throw new Error(t('toast.invalidBackup'));
+        const friendData = normalizeData(parsed);
+        friendData.demo = false;
+        const name = String(parsed.owner || '').trim().slice(0, 40) || t('prof.friendDefault');
+        const updatedAt = isIsoDate(parsed.exportedAt) ? parsed.exportedAt.slice(0, 10) : E.localTodayIso();
+        let prof = friendTarget ? profiles.list.find((p) => p.id === friendTarget) : null;
+        if (!prof) prof = profiles.list.find((p) => p.id !== 'me' && p.name === name);
+        if (!prof) {
+          prof = { id: `p_${Math.random().toString(36).slice(2, 10)}`, name, readonly: true, updatedAt };
+          profiles.list.push(prof);
+        }
+        prof.name = name;
+        prof.updatedAt = updatedAt;
+        prof.readonly = true;
+        if (!safeSet(dataKey(prof.id), JSON.stringify(friendData))) throw new Error(t('toast.storageFail'));
+        saveProfiles();
+        if (prof.id === profiles.active) load();
+        refresh();
+        toast(t('prof.added', { name, tx: friendData.transactions.length }), 'success');
+      })
+      .catch((err) => toast(t('toast.restoreError', { msg: err.message }), 'error'))
+      .finally(() => { friendTarget = null; });
+  }
+
+  function removeProfile(id) {
+    if (id === 'me') return;
+    safeRemove(dataKey(id));
+    profiles.list = profiles.list.filter((p) => p.id !== id);
+    if (profiles.active === id) {
+      profiles.active = 'me';
+      load();
+    }
+    saveProfiles();
+    refresh();
+    toast(t('toast.deleted'), 'info');
+  }
+
+  function appLink() {
+    return window.location.protocol === 'https:' ? `${window.location.origin}${window.location.pathname}?app=1` : APP_URL;
+  }
+
+  let qrDone = false;
+  function renderInstallCard() {
+    const link = appLink();
+    $('#appLink').textContent = link;
+    if (qrDone) return;
+    qrDone = true;
+    const script = document.createElement('script');
+    script.src = QR_LIB;
+    script.async = true;
+    script.onload = () => {
+      try {
+        // eslint-disable-next-line no-new
+        new window.QRCode($('#qrBox'), { text: link, width: 296, height: 296, colorDark: '#000000', colorLight: '#ffffff' });
+      } catch (e) {
+        /* the link above is enough */
+      }
+    };
+    document.head.appendChild(script);
+  }
+
+  // Installable app (PWA): only on own devices, never offered to demo visitors.
+  function setupPwa() {
+    if (mode !== 'full') return;
+    // Installable only from the real site; local development never caches anything.
+    if (window.location.protocol !== 'https:') return;
+    if (!document.querySelector('link[rel="manifest"]')) {
+      const link = document.createElement('link');
+      link.rel = 'manifest';
+      link.href = 'manifest.webmanifest';
+      document.head.appendChild(link);
+    }
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker not registered', e));
+    }
+  }
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    if (mode !== 'full') return;
+    e.preventDefault();
+    deferredInstall = e;
+    renderShell();
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstall = null;
+    renderShell();
+    toast(t('inst.done'), 'success');
+  });
+
   // ---------------------------------------------------------------------------
   // Events
   // ---------------------------------------------------------------------------
@@ -2224,6 +2504,40 @@
     },
     'export-filing': exportFilingCsv,
     'refresh-prices': refreshAll,
+    'profile-me': () => switchProfile('me'),
+    'profile-open': (el) => switchProfile(el.dataset.id),
+    'profile-update': (el) => {
+      friendTarget = el.dataset.id;
+      $('#friendInput').click();
+    },
+    'profile-remove': (el) => {
+      const p = profiles.list.find((x) => x.id === el.dataset.id);
+      if (p) confirmAction(t('prof.confirmRemove', { name: profileLabel(p) }), () => removeProfile(p.id));
+    },
+    'add-friend': () => {
+      friendTarget = null;
+      $('#friendInput').click();
+    },
+    'share-mine': shareMine,
+    'copy-link': async () => {
+      try {
+        await navigator.clipboard.writeText(appLink());
+        toast(t('inst.copied'), 'success');
+      } catch (e) {
+        toast(t('prices.copyFail'), 'error');
+      }
+    },
+    'install-app': async () => {
+      if (!deferredInstall) {
+        switchTab('data');
+        $('#installCard').scrollIntoView({ block: 'start' });
+        return;
+      }
+      deferredInstall.prompt();
+      try { await deferredInstall.userChoice; } catch (e) { /* dismissed */ }
+      deferredInstall = null;
+      renderShell();
+    },
     'load-history': saveHistoryUrl,
     'copy-history': copyHistorySheet,
     'goto-prices': () => {
@@ -2303,6 +2617,19 @@
           save();
         }
         renderTax();
+      } else if (kind === 'profile') {
+        switchProfile(el.value);
+      } else if (kind === 'my-name') {
+        const me = profiles.list.find((p) => p.id === 'me');
+        me.name = el.value.trim().slice(0, 40);
+        saveProfiles();
+        renderShell();
+        renderProfiles();
+      } else if (kind === 'assettype') {
+        const tk = el.dataset.ticker;
+        data.meta[tk] = { ...(data.meta[tk] || {}), assetType: ['stock', 'etf', 'crypto'].includes(el.value) ? el.value : '' };
+        save();
+        refresh();
       } else if (kind === 'sector') {
         const tk = el.dataset.ticker;
         data.meta[tk] = { ...(data.meta[tk] || {}), sector: SECTORS.includes(el.value) ? el.value : '' };
@@ -2326,6 +2653,10 @@
 
     $('#fileInput').addEventListener('change', (e) => {
       handleFiles(e.target.files);
+      e.target.value = '';
+    });
+    $('#friendInput').addEventListener('change', (e) => {
+      importFriend(e.target.files[0]);
       e.target.value = '';
     });
     $('#restoreInput').addEventListener('change', (e) => {
@@ -2370,18 +2701,28 @@
     const storedTab = safeGet(TAB_KEY);
     if (TABS.includes(storedTab)) ui.tab = storedTab;
 
-    load();
+    mode = decideMode(params);
+    if (mode === 'demo') {
+      // Public showcase: always the generated sample portfolio, nothing read or stored.
+      data = normalizeData(window.FT.demo.build(E.localTodayIso(), E.addDays));
+      data.demo = true;
+    } else {
+      loadProfiles();
+      load();
+    }
     // ?demo=1 (used by the portfolio link) shows sample data, but never over real data.
-    if (params.has('demo') && !hasData()) {
+    if (mode === 'full' && params.has('demo') && !hasData()) {
       const demo = window.FT.demo.build(E.localTodayIso(), E.addDays);
       data = normalizeData({ ...keptSettings(), ...demo });
       data.demo = true;
       ui.tab = 'overview';
       save();
     }
-    if (params.has('demo') || paramLang) {
+    if (params.has('demo') || paramLang || params.has('app') || params.has('mode')) {
       params.delete('demo');
       params.delete('lang');
+      params.delete('app');
+      params.delete('mode');
       const qs = params.toString();
       try {
         history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
@@ -2405,8 +2746,10 @@
     // Charts measure their labels; re-render once the web font is in so nothing is clipped.
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => renderTab(ui.tab));
 
+    setupPwa();
+
     // Keep prices and history fresh without a click: once per page load / once a day.
-    if (!data.demo && hasData()) {
+    if (mode === 'full' && !isReadonly() && !data.demo && hasData()) {
       if (data.googleSheetUrl) fetchSheetPrices(true);
       if (data.settings.historyUrl && data.historySync !== E.localTodayIso()) fetchHistory(true);
     }

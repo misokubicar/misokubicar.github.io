@@ -735,6 +735,22 @@
     '.SE': 'SE', '.NO': 'NO', '.AT': 'AT', '.IE': 'IE',
   };
 
+  // Asset class: manual choice wins; then crypto (ETPs on Bitcoin/Ether...), ETF, stock.
+  const CRYPTO_TICKERS = ['IB1T', 'BTCE', 'VBTC', 'ZETH', 'BTCW', 'ETHW', 'ABTC', 'AETH', 'BITC', 'ETHE', 'GBTC', 'IBIT', 'FBTC', 'BTC', 'ETH'];
+  // Trading 212 drops "ETF" from fund names but marks share classes: "(Acc)", "(Dist)".
+  const ETF_NAME = /\b(ETF|ETC|ETN|ETP|UCITS)\b|\((Acc|Dist|Inc)\)|iShares|Vanguard|Xtrackers|Amundi|SPDR|WisdomTree|Lyxor|VanEck|Global X|HANetf|KraneShares|Avantis|First Trust|Ossiam|Legal & General|L&G /i;
+  const CRYPTO_NAME = /bitcoin|ethereum|\bether\b|crypto|solana|\bXRP\b|cardano|polkadot|litecoin/i;
+  function assetTypeOf(ticker, meta) {
+    const m = (meta && meta[ticker]) || {};
+    if (m.assetType === 'stock' || m.assetType === 'etf' || m.assetType === 'crypto') return m.assetType;
+    const base = ticker.replace(/\.[A-Z]{1,3}$/, '');
+    const name = String(m.name || '');
+    const cat = String(m.category || '').toUpperCase();
+    if (CRYPTO_TICKERS.includes(base) || CRYPTO_NAME.test(name) || cat === 'CRT' || cat === 'CRYPTO') return 'crypto';
+    if (cat.includes('ETF') || ETF_NAME.test(name)) return 'etf';
+    return 'stock';
+  }
+
   // Issuer country: ISIN prefix when known (ETFs → fund domicile, e.g. IE), else the ticker suffix.
   function countryOf(ticker, meta) {
     const isin = meta && meta[ticker] && meta[ticker].isin;
@@ -928,7 +944,11 @@
     for (const d of dividends) {
       const tk = cleanTicker(d.ticker);
       if (!(held[tk] > 0) || d.date <= from || d.date > today) continue;
-      const sh = sharesAt(transactions, tk, d.date);
+      // Shares held on the pay date, expressed in today's units (later splits applied).
+      const laterSplits = transactions
+        .filter((t) => t.type === 'SPLIT' && cleanTicker(t.ticker) === tk && t.date > d.date && t.ratio > 0)
+        .reduce((f, t) => f * t.ratio, 1);
+      const sh = sharesAt(transactions, tk, d.date) * laterSplits;
       if (!(sh > 0)) continue;
       const perShareNet = (Number(d.netEur) || 0) / sh;
       const perShareGross = (Number(d.grossEur) || 0) / sh;
@@ -1217,7 +1237,8 @@
         const type = String(cell(row, c.type) || '').trim().toUpperCase();
         const cat = String(cell(row, c.cat) || '').trim().toUpperCase();
         if (!type) {
-          if (cat) out.meta[ticker] = { category: cat, fromOpen: true };
+          const instName = String(cell(row, c.pos) || '').trim();
+          if (cat || instName) out.meta[ticker] = { ...(out.meta[ticker] || {}), ...(cat ? { category: cat, fromOpen: true } : {}), ...(instName && !/^\d+$/.test(instName) ? { name: instName } : {}) };
           continue;
         }
         if (type !== 'BUY') { out.stats.ignored++; continue; } // CFD shorts are not securities
@@ -1281,6 +1302,7 @@
         purchaseVal: findCol(h, ['purchase value', 'open value'], ['purchase value']),
         saleVal: findCol(h, ['sale value', 'close value'], ['sale value']),
         commission: findCol(h, ['commission'], ['commission']),
+        inst: findCol(h, ['instrument'], []),
         openFx: findCol(h, ['open conversion rate', 'open rate'], ['open conversion']),
         closeFx: findCol(h, ['close conversion rate', 'close rate'], ['close conversion']),
         pos: findCol(h, ['position id', 'position', 'id'], ['position']),
@@ -1315,6 +1337,9 @@
         const posId = String(cell(row, c.pos) || '').trim();
         const cat = String(cell(row, c.cat) || '').trim().toUpperCase();
         if (cat && !out.meta[ticker]) out.meta[ticker] = { category: cat, fromOpen: false };
+        const instName = String(cell(row, c.inst) || '').trim();
+        if (instName && out.meta[ticker] && !out.meta[ticker].name) out.meta[ticker].name = instName;
+        else if (instName && !out.meta[ticker]) out.meta[ticker] = { name: instName };
         rowsOut.push({ ticker, qty, openDt, closeDt, buyTotal, sellGross, commission, posId, r });
       }
 
@@ -1376,6 +1401,7 @@
       price: col(['price / share']),
       priceCur: col(['currency (price / share)']),
       isin: col(['isin']),
+      name: col(['name']),
       totalEur: col(['total (eur)']),
       total: col(['total']),
       totalCur: col(['currency (total)']),
@@ -1474,6 +1500,8 @@
         }
         if (!(totalEur > 0)) { out.stats.ignored++; return; }
 
+        const instName = c.name ? String(row[c.name] || '').trim() : '';
+        if (instName) out.meta[ticker] = { ...(out.meta[ticker] || {}), name: instName };
         const priceCur = c.priceCur ? String(row[c.priceCur] || '').trim().toUpperCase() : '';
         const isin = c.isin ? String(row[c.isin] || '').trim().toUpperCase() : '';
         if (priceCur || isin) out.meta[ticker] = { ...(out.meta[ticker] || {}), ...(priceCur ? { currency: priceCur } : {}), ...(isin ? { isin } : {}) };
@@ -1636,6 +1664,7 @@
     historySheet,
     countryOf,
     currencyOf,
+    assetTypeOf,
     tickerPerformance,
     securitiesTax,
     simulateSale,
