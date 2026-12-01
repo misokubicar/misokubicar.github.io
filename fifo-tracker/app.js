@@ -1,0 +1,2035 @@
+/* FIFO Portfolio & Dividend Tracker: UI, state and persistence. */
+(function () {
+  'use strict';
+
+  const E = window.FT.engine;
+  const I18N = window.FT.i18n;
+
+  const STORAGE_KEY = 'fifo-tracker:v3';
+  const LANG_KEY = 'fifo-tracker:lang';
+  const TAB_KEY = 'fifo-tracker:tab';
+  const V2_KEYS = {
+    TXS: 'fifo_tracker_v2_txs',
+    DIVS: 'fifo_tracker_v2_divs',
+    PRICES: 'fifo_tracker_v2_prices',
+    META: 'fifo_tracker_v2_meta',
+    GMAP: 'fifo_tracker_v2_gmap',
+    GSHEET_URL: 'fifo_tracker_v2_gsheet_url',
+    LAST_SYNC: 'fifo_tracker_v2_last_sync',
+  };
+  const LIBS = {
+    xlsx: { url: 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js', global: 'XLSX' },
+    papa: { url: 'https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js', global: 'Papa' },
+  };
+  const BROKER_NAMES = { XTB: 'XTB', T212: 'Trading 212' };
+  const PRICE_SOURCES = ['xtb', 'manual', 'google', 'trade'];
+  const TABS = ['overview', 'performance', 'lots', 'tax', 'dividends', 'data', 'prices'];
+
+  // ---------------------------------------------------------------------------
+  // State
+  // ---------------------------------------------------------------------------
+
+  const emptyData = () => ({
+    v: 3,
+    transactions: [],
+    dividends: [],
+    income: [],
+    prices: {},
+    meta: {},
+    googleMap: {},
+    googleSheetUrl: '',
+    lastSync: '',
+    history: null,
+    historySync: '',
+    xtbSnapshots: {},
+    settings: { divTaxRate: 7, historyUrl: '', benchSymbol: 'ETR:VWCE' },
+    demo: false,
+  });
+
+  let data = emptyData();
+  let calc = null;
+  let storageWarned = false;
+  let showAppWhenEmpty = false;
+  let lastImportResults = null;
+  const charts = {};
+  const ui = {
+    tab: 'overview',
+    lang: 'sk',
+    lotsSearch: '',
+    lotsBroker: 'ALL',
+    taxYear: 'ALL',
+    divYear: 'ALL',
+    txSearch: '',
+    divTaxMode: 'EUR',
+  };
+
+  // ---------------------------------------------------------------------------
+  // Small helpers
+  // ---------------------------------------------------------------------------
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const t = (key, vars) => I18N.t(ui.lang, key, vars);
+  const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  const esc = (v) => String(v === null || v === undefined ? '' : v).replace(/[&<>"']/g, (c) => ESC[c]);
+  const uid = (prefix) => `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const sum = (arr, fn) => arr.reduce((acc, x) => acc + fn(x), 0);
+
+  function safeGet(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function safeSet(key, value) {
+    try {
+      localStorage.setItem(key, value);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function safeRemove(key) {
+    try {
+      localStorage.removeItem(key);
+    } catch (e) {
+      /* storage unavailable */
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Formatting (locale follows the UI language)
+  // ---------------------------------------------------------------------------
+
+  const fmtCache = {};
+  function formatter(kind) {
+    const locale = ui.lang === 'sk' ? 'sk-SK' : 'en-GB';
+    const key = `${locale}|${kind}`;
+    if (fmtCache[key]) return fmtCache[key];
+    const opts = {
+      eur: { style: 'currency', currency: 'EUR' },
+      eur0: { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 },
+      num2: { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+      num1: { minimumFractionDigits: 1, maximumFractionDigits: 1 },
+      qty: { maximumFractionDigits: 4 },
+      date: ui.lang === 'sk'
+        ? { day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'UTC' }
+        : { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' },
+      month: { month: 'short', timeZone: 'UTC' },
+    }[kind];
+    fmtCache[key] = kind === 'date' || kind === 'month'
+      ? new Intl.DateTimeFormat(locale, opts)
+      : new Intl.NumberFormat(locale, opts);
+    return fmtCache[key];
+  }
+
+  const pctSuffix = () => (ui.lang === 'sk' ? ' %' : '%');
+  const fmtEur = (v) => formatter('eur').format(Number(v) || 0);
+  const fmtEur0 = (v) => formatter('eur0').format(Number(v) || 0);
+  const fmtSignedEur = (v) => (v >= 0.005 ? '+' : '') + fmtEur(v);
+  const fmtPct = (v, signed) => (signed && v >= 0.005 ? '+' : '') + formatter('num2').format(Number(v) || 0) + pctSuffix();
+  const fmtPct1 = (v) => formatter('num1').format(Number(v) || 0) + pctSuffix();
+  const fmtQty = (v) => formatter('qty').format(Number(v) || 0);
+  const fmtDate = (iso) => (iso ? formatter('date').format(new Date(E.isoMs(iso))) : '');
+  // "feb 25" / "Feb 25": month name + 2-digit year (sk-SK would otherwise render "2/25").
+  const fmtMonth = (ym) => `${formatter('month').format(new Date(E.isoMs(`${ym}-01`))).replace('.', '')} ${ym.slice(2, 4)}`;
+  const plClass = (v) => (v > 0.004 ? 'gain' : v < -0.004 ? 'loss' : 'flat');
+  // Plain number for editable inputs, with the decimal separator people type in that language.
+  const localNum = (v) => (ui.lang === 'sk' ? String(v).replace('.', ',') : String(v));
+
+  // ---------------------------------------------------------------------------
+  // Persistence
+  // ---------------------------------------------------------------------------
+
+  function save() {
+    const ok = safeSet(STORAGE_KEY, JSON.stringify(data));
+    if (!ok && !storageWarned) {
+      storageWarned = true;
+      toast(t('toast.storageFail'), 'warning');
+    }
+  }
+
+  const isPlainObject = (o) => o && typeof o === 'object' && !Array.isArray(o);
+  const isIsoDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}/.test(s);
+
+  function normalizeTx(tx) {
+    if (!isPlainObject(tx) || !isIsoDate(tx.date)) return null;
+    const type = String(tx.type || '').toUpperCase();
+    const qty = Number(tx.qty);
+    const priceEur = Number(tx.priceEur);
+    const ticker = E.cleanTicker(tx.ticker);
+    if (!['BUY', 'SELL', 'SPLIT'].includes(type) || !ticker || !(qty > 0) || !(priceEur >= 0)) return null;
+    if (type === 'SPLIT' && !(Number(tx.ratio) > 0)) return null;
+    const date = tx.date.slice(0, 10);
+    const out = {
+      id: String(tx.id || uid('tx')),
+      date,
+      datetime: typeof tx.datetime === 'string' ? tx.datetime : date,
+      ts: Number.isFinite(tx.ts) ? tx.ts : E.isoMs(date),
+      broker: String(tx.broker || 'XTB'),
+      type,
+      ticker,
+      qty,
+      priceEur,
+      dedupKey: E.migrateDedupKey(tx.dedupKey || ''),
+    };
+    // Optional audit fields (where a number came from).
+    if (type === 'SPLIT') out.ratio = Number(tx.ratio);
+    ['src', 'account', 'posId', 'ccy'].forEach((k) => { if (typeof tx[k] === 'string' && tx[k]) out[k] = tx[k]; });
+    ['amountCcy', 'fxRate', 'feeEur'].forEach((k) => { if (Number.isFinite(Number(tx[k])) && tx[k] !== '' && tx[k] !== null) out[k] = Number(tx[k]); });
+    return out;
+  }
+
+  function normalizeIncome(x) {
+    if (!isPlainObject(x) || !isIsoDate(x.date)) return null;
+    const gross = Number(x.grossEur);
+    if (!Number.isFinite(gross) || gross === 0) return null;
+    const tax = Number(x.taxEur) || 0;
+    return {
+      id: String(x.id || uid('inc')),
+      date: x.date.slice(0, 10),
+      broker: String(x.broker || 'XTB'),
+      kind: ['interest', 'lending'].includes(x.kind) ? x.kind : 'interest',
+      grossEur: gross,
+      taxEur: tax,
+      netEur: Number.isFinite(Number(x.netEur)) ? Number(x.netEur) : gross - tax,
+      dedupKey: String(x.dedupKey || ''),
+    };
+  }
+
+  function normalizeDiv(d) {
+    if (!isPlainObject(d) || !isIsoDate(d.date)) return null;
+    const gross = Number(d.grossEur);
+    const tax = Math.max(0, Number(d.taxEur) || 0);
+    const ticker = E.cleanTicker(d.ticker);
+    if (!ticker || !(gross > 0)) return null;
+    const net = Number.isFinite(Number(d.netEur)) ? Number(d.netEur) : Math.max(0, gross - tax);
+    return {
+      id: String(d.id || uid('div')),
+      date: d.date.slice(0, 10),
+      broker: String(d.broker || 'XTB'),
+      ticker,
+      grossEur: gross,
+      taxEur: tax,
+      netEur: net,
+      dedupKey: String(d.dedupKey || ''),
+    };
+  }
+
+  function normalizePrices(prices) {
+    const out = {};
+    if (!isPlainObject(prices)) return out;
+    for (const [rawTicker, p] of Object.entries(prices)) {
+      const ticker = E.cleanTicker(rawTicker);
+      if (!ticker) continue;
+      if (typeof p === 'number' && p > 0) out[ticker] = { eur: p, src: 'manual', at: '' };
+      else if (isPlainObject(p) && Number(p.eur) > 0) {
+        const src = PRICE_SOURCES.includes(p.src) ? p.src : 'manual';
+        out[ticker] = { eur: Number(p.eur), src, at: isIsoDate(p.at) ? p.at.slice(0, 10) : '' };
+      }
+    }
+    return out;
+  }
+
+  // Keeps the first row per dedup key. v2 data could hold the same XTB position twice
+  // (once from Open Positions, once from Closed Positions); after key migration they collide.
+  function uniqueByKey(rows) {
+    const seen = new Set();
+    return rows.filter((r) => {
+      if (!r.dedupKey) return true;
+      if (seen.has(r.dedupKey)) return false;
+      seen.add(r.dedupKey);
+      return true;
+    });
+  }
+
+  function normalizeData(input) {
+    const d = emptyData();
+    if (!isPlainObject(input)) return d;
+    d.transactions = Array.isArray(input.transactions) ? uniqueByKey(input.transactions.map(normalizeTx).filter(Boolean)) : [];
+    d.dividends = Array.isArray(input.dividends) ? uniqueByKey(input.dividends.map(normalizeDiv).filter(Boolean)) : [];
+    d.income = Array.isArray(input.income) ? uniqueByKey(input.income.map(normalizeIncome).filter(Boolean)) : [];
+    d.prices = normalizePrices(input.prices);
+    d.meta = isPlainObject(input.meta) ? input.meta : {};
+    d.googleMap = isPlainObject(input.googleMap) ? input.googleMap : {};
+    d.googleSheetUrl = typeof input.googleSheetUrl === 'string' ? input.googleSheetUrl : '';
+    d.lastSync = typeof input.lastSync === 'string' ? input.lastSync : '';
+    const rate = Number(input.settings && input.settings.divTaxRate);
+    d.settings.divTaxRate = Number.isFinite(rate) && rate >= 0 && rate <= 100 ? rate : 7;
+    const s = input.settings || {};
+    d.settings.historyUrl = typeof s.historyUrl === 'string' && /^https:\/\//i.test(s.historyUrl) ? s.historyUrl : '';
+    d.settings.benchSymbol = typeof s.benchSymbol === 'string' && s.benchSymbol ? E.cleanMapping({ symbol: s.benchSymbol }).symbol : 'ETR:VWCE';
+    d.history = normalizeHistory(input.history);
+    d.historySync = typeof input.historySync === 'string' ? input.historySync : '';
+    d.xtbSnapshots = isPlainObject(input.xtbSnapshots) ? input.xtbSnapshots : {};
+    d.demo = Boolean(input.demo);
+    return d;
+  }
+
+  function normalizeHistory(h) {
+    if (!isPlainObject(h) || !Array.isArray(h.dates) || !isPlainObject(h.series)) return null;
+    if (!h.dates.length || !h.dates.every(isIsoDate)) return null;
+    const series = {};
+    for (const [k, arr] of Object.entries(h.series)) {
+      if (!Array.isArray(arr) || arr.length !== h.dates.length) continue;
+      const key = k === E.BENCH_KEY ? k : E.cleanTicker(k);
+      series[key] = arr.map((v) => (Number(v) > 0 ? Number(v) : null));
+    }
+    return { dates: h.dates.map((x) => x.slice(0, 10)), series, source: h.source === 'demo' ? 'demo' : 'sheet' };
+  }
+
+  function load() {
+    const raw = safeGet(STORAGE_KEY);
+    if (raw) {
+      try {
+        data = normalizeData(JSON.parse(raw));
+        return;
+      } catch (e) {
+        console.error('Stored data is corrupt', e);
+      }
+    }
+    // One-time migration from the v2 single-file app (same origin only).
+    const v2 = safeGet(V2_KEYS.TXS);
+    if (v2) {
+      try {
+        const parse = (k, fallback) => JSON.parse(safeGet(k) || fallback);
+        data = normalizeData({
+          transactions: JSON.parse(v2),
+          dividends: parse(V2_KEYS.DIVS, '[]'),
+          prices: parse(V2_KEYS.PRICES, '{}'),
+          meta: parse(V2_KEYS.META, '{}'),
+          googleMap: parse(V2_KEYS.GMAP, '{}'),
+          googleSheetUrl: safeGet(V2_KEYS.GSHEET_URL) || '',
+          lastSync: safeGet(V2_KEYS.LAST_SYNC) || '',
+        });
+        save();
+      } catch (e) {
+        console.error('v2 migration failed', e);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Toasts & confirm dialog
+  // ---------------------------------------------------------------------------
+
+  function toast(message, type = 'info') {
+    const box = $('#toasts');
+    const el = document.createElement('div');
+    el.className = `toast toast-${type}`;
+    el.textContent = message;
+    box.appendChild(el);
+    setTimeout(() => {
+      el.classList.add('leaving');
+      setTimeout(() => el.remove(), 250);
+    }, 4200);
+  }
+
+  function confirmAction(message, onConfirm) {
+    const dialog = $('#confirmDialog');
+    $('#confirmText').textContent = message;
+    if (typeof dialog.showModal !== 'function') {
+      if (window.confirm(message)) onConfirm();
+      return;
+    }
+    dialog.returnValue = '';
+    dialog.onclose = () => {
+      if (dialog.returnValue === 'ok') onConfirm();
+    };
+    dialog.showModal();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lazy-loaded libraries (SheetJS is ~900 kB, only needed for an import)
+  // ---------------------------------------------------------------------------
+
+  const libPromises = {};
+  function loadLib(name) {
+    const lib = LIBS[name];
+    if (window[lib.global]) return Promise.resolve(window[lib.global]);
+    if (!libPromises[name]) {
+      libPromises[name] = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = lib.url;
+        s.async = true;
+        s.onload = () => resolve(window[lib.global]);
+        s.onerror = () => {
+          delete libPromises[name];
+          s.remove();
+          reject(new Error(t('toast.libFail', { lib: lib.global })));
+        };
+        document.head.appendChild(s);
+      });
+    }
+    return libPromises[name];
+  }
+
+  // ---------------------------------------------------------------------------
+  // Calculation
+  // ---------------------------------------------------------------------------
+
+  function compute() {
+    const today = E.localTodayIso();
+    const fifo = E.runFifo(data.transactions, data.prices, today);
+    const netDivs = sum(data.dividends, (d) => Number(d.netEur) || 0);
+    const ttmFrom = E.addDays(today, -365);
+    const ttm = sum(data.dividends.filter((d) => d.date > ttmFrom), (d) => Number(d.netEur) || 0);
+    const flows = E.cashFlows(data.transactions, data.dividends, fifo.summary.totalValue, today);
+    const spanDays = flows.length ? E.daysBetween(flows[0].date, today) : 0;
+    const twr = E.twrSeries(data.transactions, data.dividends, data.history, data.prices, today);
+    return {
+      ...fifo,
+      twr,
+      today,
+      netDivs,
+      ttm,
+      yoc: fifo.summary.totalCost > 0 ? (ttm / fifo.summary.totalCost) * 100 : 0,
+      irr: spanDays >= 90 ? E.xirr(flows) : null,
+      totalReturn: fifo.summary.unrealized + fifo.summary.realizedPL + netDivs,
+    };
+  }
+
+  function refresh() {
+    calc = compute();
+    renderShell();
+    renderKpis();
+    renderTab(ui.tab);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Shell: empty state, demo banner, tabs, static i18n
+  // ---------------------------------------------------------------------------
+
+  function hasData() {
+    return data.transactions.length > 0 || data.dividends.length > 0;
+  }
+
+  function renderShell() {
+    const empty = !hasData();
+    $('#emptyState').hidden = !empty;
+    $('#app').hidden = empty && !showAppWhenEmpty;
+    $('#demoBanner').hidden = !data.demo;
+    $('#refreshBtn').hidden = !data.googleSheetUrl && !data.settings.historyUrl;
+  }
+
+  function applyStaticI18n() {
+    document.documentElement.lang = ui.lang;
+    $$('[data-i18n]').forEach((el) => {
+      el.textContent = t(el.dataset.i18n);
+    });
+    $$('[data-i18n-ph]').forEach((el) => {
+      el.placeholder = t(el.dataset.i18nPh);
+    });
+    $$('[data-i18n-aria]').forEach((el) => {
+      el.setAttribute('aria-label', t(el.dataset.i18nAria));
+    });
+    const langBtn = $('#langBtn');
+    langBtn.textContent = ui.lang === 'sk' ? 'EN' : 'SK';
+    langBtn.setAttribute('aria-label', t('lang.switch'));
+    langBtn.title = t('lang.switch');
+    $('#delXtb').textContent = t('data.deleteBroker', { b: 'XTB' });
+    $('#delT212').textContent = t('data.deleteBroker', { b: 'Trading 212' });
+    updateDivTaxModeUi();
+  }
+
+  function switchTab(tab, focus) {
+    if (!TABS.includes(tab)) tab = 'overview';
+    ui.tab = tab;
+    safeSet(TAB_KEY, tab);
+    $$('.tab').forEach((btn) => {
+      const active = btn.dataset.tab === tab;
+      btn.setAttribute('aria-selected', String(active));
+      btn.tabIndex = active ? 0 : -1;
+      if (active && focus) btn.focus();
+    });
+    $$('.panel').forEach((panel) => {
+      panel.hidden = panel.id !== `panel-${tab}`;
+    });
+    renderTab(tab);
+  }
+
+  function renderTab(tab) {
+    if (!calc) return;
+    if (tab === 'overview') renderOverview();
+    else if (tab === 'performance') renderPerformance();
+    else if (tab === 'lots') renderLots();
+    else if (tab === 'tax') renderTax();
+    else if (tab === 'dividends') renderDividends();
+    else if (tab === 'data') renderData();
+    else if (tab === 'prices') renderPrices();
+  }
+
+  // ---------------------------------------------------------------------------
+  // KPIs
+  // ---------------------------------------------------------------------------
+
+  function setPl(el, value) {
+    el.classList.remove('gain', 'loss', 'flat');
+    el.classList.add(plClass(value));
+  }
+
+  function renderKpis() {
+    const s = calc.summary;
+    $('#kpiValue').textContent = fmtEur(s.totalValue);
+    $('#kpiValueSub').textContent = t('kpi.valueSub', { positions: calc.positions.length, lots: calc.openLots.length });
+    $('#kpiCost').textContent = fmtEur(s.totalCost);
+
+    const un = $('#kpiUnrealized');
+    un.textContent = fmtSignedEur(s.unrealized);
+    setPl(un, s.unrealized);
+    const unPct = $('#kpiUnrealizedPct');
+    unPct.textContent = fmtPct(s.unrealizedPct, true);
+    setPl(unPct, s.unrealized);
+
+    const tot = $('#kpiTotal');
+    tot.textContent = fmtSignedEur(calc.totalReturn);
+    setPl(tot, calc.totalReturn);
+    $('#kpiTotalSub').textContent = calc.irr === null
+      ? t('kpi.totalSub')
+      : t('kpi.xirr', { v: fmtPct(calc.irr * 100, true) });
+    $('#kpiTotalSub').title = t('kpi.totalSub');
+
+    $('#kpiTaxFree').textContent = fmtEur(s.taxFreeValue);
+    $('#kpiTaxFreeSub').textContent = t('kpi.taxFreeSub', { pct: fmtPct1(s.taxFreePct) });
+
+    $('#kpiDividends').textContent = fmtEur(calc.netDivs);
+    $('#kpiDividendsSub').textContent = t('kpi.dividendsSub', { ttm: fmtEur(calc.ttm), yoc: fmtPct(calc.yoc) });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Shared render bits
+  // ---------------------------------------------------------------------------
+
+  function brokerBadge(broker) {
+    const cls = broker === 'XTB' ? 'b-xtb' : broker === 'T212' ? 'b-t212' : '';
+    return `<span class="broker ${cls}">${esc(broker === 'T212' ? 'T212' : broker)}</span>`;
+  }
+
+  function categoryBadge(ticker) {
+    const cat = data.meta[ticker] && data.meta[ticker].category;
+    if (!cat) return '';
+    return `<span class="cat">${esc(String(cat).toUpperCase().includes('ETF') ? 'ETF' : cat)}</span>`;
+  }
+
+  function emptyRow(cols, key) {
+    return `<tr class="empty-row"><td colspan="${cols}">${esc(t(key))}</td></tr>`;
+  }
+
+  function plCell(label, value, pct) {
+    const pctLine = pct === undefined ? '' : `<span class="sub ${plClass(value)}">${esc(fmtPct(pct, true))}</span>`;
+    return `<td class="num" data-label="${esc(label)}"><span class="${plClass(value)} strong">${esc(fmtSignedEur(value))}</span>${pctLine}</td>`;
+  }
+
+  function statusFree(dateIso) {
+    return `<span class="status s-free"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>${esc(t('status.free'))}</span>${dateIso ? `<span class="sub">${esc(t('status.from', { date: fmtDate(dateIso) }))}</span>` : ''}`;
+  }
+
+  function statusWaiting(daysLeft, dateIso) {
+    return `<span class="status s-wait"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>${esc(t('status.left', { n: daysLeft }))}</span><span class="sub">${esc(t('status.from', { date: fmtDate(dateIso) }))}</span>`;
+  }
+
+  function fillYearSelect(select, years, current, allKey) {
+    const opts = [`<option value="ALL">${esc(t(allKey))}</option>`]
+      .concat(years.map((y) => `<option value="${esc(y)}">${esc(y)}</option>`));
+    select.innerHTML = opts.join('');
+    select.value = years.includes(current) ? current : 'ALL';
+    return select.value;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Charts (Chart.js, loaded with defer; the app works without it)
+  // ---------------------------------------------------------------------------
+
+  function cssVar(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+
+  function destroyChart(id) {
+    if (charts[id]) {
+      charts[id].destroy();
+      delete charts[id];
+    }
+  }
+
+  function makeChart(id, config) {
+    destroyChart(id);
+    const canvas = document.getElementById(id);
+    if (!canvas) return;
+    const wrap = canvas.parentElement;
+    if (!window.Chart) {
+      wrap.dataset.fallback = t('ov.noChart');
+      return;
+    }
+    delete wrap.dataset.fallback;
+    const Chart = window.Chart;
+    Chart.defaults.font.family = "'Inter', system-ui, sans-serif";
+    Chart.defaults.font.size = 11;
+    Chart.defaults.color = cssVar('--ink-3');
+    charts[id] = new Chart(canvas.getContext('2d'), config);
+  }
+
+  const tooltipBase = () => ({
+    backgroundColor: cssVar('--surface-2'),
+    borderColor: cssVar('--border-strong'),
+    borderWidth: 1,
+    titleColor: cssVar('--ink'),
+    bodyColor: cssVar('--ink-2'),
+    padding: 10,
+    cornerRadius: 8,
+    displayColors: false,
+  });
+
+  function horizontalBars(id, labels, values, tooltipLabel, tickFmt) {
+    const wrap = document.getElementById(id).parentElement;
+    const needed = `${Math.max(120, labels.length * 30 + 36)}px`;
+    // Cards that stretch to the row height (.fill) grow the chart; others size it to the bars.
+    if (wrap.closest('.fill')) wrap.style.minHeight = needed;
+    else wrap.style.height = needed;
+    makeChart(id, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{
+          data: values,
+          backgroundColor: cssVar('--series-1'),
+          hoverBackgroundColor: cssVar('--series-1-hover'),
+          borderRadius: 4,
+          borderSkipped: 'start',
+          barThickness: 14,
+        }],
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 250 },
+        plugins: {
+          legend: { display: false },
+          tooltip: { ...tooltipBase(), callbacks: { label: tooltipLabel } },
+        },
+        scales: {
+          x: {
+            beginAtZero: true,
+            grid: { color: cssVar('--grid') },
+            border: { display: false },
+            ticks: { callback: tickFmt, maxTicksLimit: 5 },
+          },
+          y: {
+            grid: { display: false },
+            border: { color: cssVar('--axis') },
+            ticks: { color: cssVar('--ink-2'), font: { family: "'JetBrains Mono', monospace", size: 11 } },
+          },
+        },
+      },
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tab: Overview
+  // ---------------------------------------------------------------------------
+
+  function renderOverview() {
+    const { positions, summary } = calc;
+
+    // Allocation: top 10 + "Other"
+    const top = positions.slice(0, 10);
+    const rest = positions.slice(10);
+    const labels = top.map((p) => p.ticker);
+    const weights = top.map((p) => E.round(p.weightPct, 2));
+    const values = top.map((p) => p.marketValue);
+    if (rest.length) {
+      labels.push(t('ov.other'));
+      weights.push(E.round(sum(rest, (p) => p.weightPct), 2));
+      values.push(sum(rest, (p) => p.marketValue));
+    }
+    horizontalBars(
+      'chartAlloc',
+      labels.length ? labels : [t('noData')],
+      weights.length ? weights : [0],
+      (c) => ` ${fmtPct(c.parsed.x)} · ${fmtEur(values[c.dataIndex] || 0)}`,
+      (v) => `${v}${pctSuffix()}`
+    );
+
+    // Broker split
+    const brokers = Object.entries(summary.brokerValues).sort((a, b) => b[1] - a[1]);
+    $('#brokerSplit').innerHTML = splitBar(
+      brokers.map(([b, v], i) => ({
+        label: BROKER_NAMES[b] || b,
+        value: v,
+        color: i === 0 ? 'var(--series-1)' : 'var(--series-2)',
+      })),
+      summary.totalValue
+    );
+
+    // Holding-test split (status colours, always with an icon + label)
+    $('#taxSplit').innerHTML = splitBar(
+      [
+        { label: t('ov.free'), value: summary.taxFreeValue, color: 'var(--good)', icon: 'check' },
+        { label: t('ov.waiting'), value: summary.totalValue - summary.taxFreeValue, color: 'var(--warn)', icon: 'clock' },
+      ],
+      summary.totalValue
+    );
+
+    // Upcoming exemptions
+    const upcoming = calc.openLots.filter((l) => !l.isFree).sort((a, b) => a.daysLeft - b.daysLeft).slice(0, 5);
+    $('#upcomingList').innerHTML = upcoming.length
+      ? upcoming
+        .map((l) => `
+          <li>
+            <div class="up-main">
+              <span class="ticker">${esc(l.ticker)}</span>${brokerBadge(l.broker)}
+              <span class="sub">${esc(fmtQty(l.remaining))} ${esc(t('sh'))} · ${esc(fmtEur(l.marketValue))}</span>
+            </div>
+            <div class="up-when">
+              <strong>${esc(fmtDate(l.taxFreeFrom))}</strong>
+              <span class="sub">${esc(t('ov.inDays', { n: l.daysLeft }))}</span>
+            </div>
+            <div class="up-bar" aria-hidden="true"><span style="width:${Math.min(100, Math.round((l.daysHeld / 366) * 100))}%"></span></div>
+          </li>`)
+        .join('')
+      : `<li class="up-empty">${esc(t(calc.openLots.length ? 'ov.upcomingEmpty' : 'lots.empty'))}</li>`;
+
+    // Invested capital over time
+    const series = E.investedSeries(data.transactions, calc.realized, calc.today);
+    makeChart('chartInvested', {
+      type: 'line',
+      data: {
+        labels: series.map((p) => fmtMonth(p.month)),
+        datasets: [{
+          data: series.map((p) => E.round(p.value, 2)),
+          borderColor: cssVar('--series-1'),
+          backgroundColor: cssVar('--series-1-fill'),
+          borderWidth: 2,
+          fill: 'origin',
+          pointRadius: 0,
+          pointHoverRadius: 4,
+          pointHoverBackgroundColor: cssVar('--series-1'),
+          pointHoverBorderColor: cssVar('--surface'),
+          pointHoverBorderWidth: 2,
+          tension: 0,
+          stepped: 'after',
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 250 },
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { display: false },
+          tooltip: { ...tooltipBase(), callbacks: { label: (c) => ` ${fmtEur(c.parsed.y)}` } },
+        },
+        scales: {
+          x: { grid: { display: false }, border: { color: cssVar('--axis') }, ticks: { maxTicksLimit: 8, maxRotation: 0 } },
+          y: { beginAtZero: true, grid: { color: cssVar('--grid') }, border: { display: false }, ticks: { callback: (v) => fmtEur0(v), maxTicksLimit: 5 } },
+        },
+      },
+    });
+
+    // Positions table
+    $('#posCount').textContent = `${positions.length} · ${fmtEur(summary.totalValue)}`;
+    const L = (k) => esc(t(k));
+    $('#positionsBody').innerHTML = positions.length
+      ? positions
+        .map((p) => {
+          const srcLabel = t(`price.src.${p.priceSrc}`);
+          const srcDate = p.priceAt ? ` · ${fmtDate(p.priceAt)}` : '';
+          const exemptCls = p.taxFreePct >= 99.95 ? 'good' : p.taxFreePct > 0 ? 'warn' : 'muted';
+          return `
+            <tr>
+              <td class="cell-head" data-label="${L('col.ticker')}"><span class="ticker">${esc(p.ticker)}</span>${categoryBadge(p.ticker)}</td>
+              <td data-label="${L('col.broker')}"><span class="badges">${p.brokers.map(brokerBadge).join('')}</span></td>
+              <td class="num" data-label="${L('col.qty')}">${esc(fmtQty(p.qty))}</td>
+              <td class="num" data-label="${L('col.avgCost')}">${esc(fmtEur(p.avgCost))}</td>
+              <td class="num" data-label="${L('col.price')}">
+                <input class="price-input" type="text" inputmode="decimal" value="${esc(localNum(E.round(p.currentPrice, 4)))}"
+                  data-change="price" data-ticker="${esc(p.ticker)}" aria-label="${esc(`${t('col.price')} ${p.ticker}`)}" />
+                <span class="sub">${esc(srcLabel + srcDate)}</span>
+              </td>
+              <td class="num strong" data-label="${L('col.value')}">${esc(fmtEur(p.marketValue))}</td>
+              ${plCell(t('col.pl'), p.unrealized, p.unrealizedPct)}
+              <td class="num" data-label="${L('col.weight')}">${esc(fmtPct(p.weightPct))}</td>
+              <td class="num" data-label="${L('col.exempt')}"><span class="${exemptCls} strong">${esc(fmtPct(p.taxFreePct))}</span></td>
+            </tr>`;
+        })
+        .join('')
+      : emptyRow(9, 'lots.empty');
+  }
+
+  function splitBar(parts, total) {
+    const visible = parts.filter((p) => p.value > 0.005);
+    if (!(total > 0) || !visible.length) return `<p class="muted small">${esc(t('noData'))}</p>`;
+    const icon = (name) => (name === 'check'
+      ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>'
+      : name === 'clock'
+        ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>'
+        : '');
+    const bar = visible
+      .map((p) => `<span style="flex-grow:${p.value};background:${p.color}" title="${esc(p.label)}"></span>`)
+      .join('');
+    const legend = parts
+      .map((p) => `
+        <li>
+          <span class="swatch" style="background:${p.color}"></span>
+          ${icon(p.icon)}
+          <span class="lg-label">${esc(p.label)}</span>
+          <span class="lg-value">${esc(fmtPct1((p.value / total) * 100))}</span>
+          <span class="lg-sub">${esc(fmtEur(p.value))}</span>
+        </li>`)
+      .join('');
+    return `<div class="split-bar" role="img" aria-label="${esc(parts.map((p) => `${p.label} ${fmtPct1((p.value / total) * 100)}`).join(', '))}">${bar}</div><ul class="split-legend">${legend}</ul>`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tab: Performance (TWR)
+  // ---------------------------------------------------------------------------
+
+  // Keep charts light: at most ~`max` points, always keeping the last one.
+  function thin(points, max) {
+    if (points.length <= max) return points;
+    const step = Math.ceil(points.length / max);
+    const out = points.filter((_, i) => i % step === 0);
+    if (out[out.length - 1] !== points[points.length - 1]) out.push(points[points.length - 1]);
+    return out;
+  }
+
+  function renderPerformance() {
+    const tw = calc.twr;
+    const ready = Boolean(tw && tw.points.length > 1);
+    $('#perfSetup').hidden = ready;
+    $('#perfContent').hidden = !ready;
+    if (!ready) {
+      Object.keys(charts).filter((k) => k.startsWith('chartTwr') || k === 'chartValue').forEach(destroyChart);
+      return;
+    }
+    const pts = tw.points;
+    const first = pts[0].date;
+    const last = pts[pts.length - 1].date;
+    const year = calc.today.slice(0, 4);
+    const total = pts[pts.length - 1].index - 1;
+    const pa = E.annualize(total, first, last);
+    const ytd = E.periodReturn(pts, `${year}-01-01`);
+    const y1 = E.periodReturn(pts, E.addDays(calc.today, -365));
+    const hasBench = pts.some((p) => p.benchIndex > 0);
+    const benchTotal = hasBench ? pts[pts.length - 1].benchIndex - 1 : null;
+    const benchYtd = hasBench ? E.periodReturn(pts, `${year}-01-01`, 'benchIndex') : null;
+
+    const pctOrDash = (v, signed = true) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : fmtPct(v * 100, signed));
+    const stat = (label, value, sub, rawForClass) => `
+      <article class="stat">
+        <span class="kpi-label">${esc(label)}</span>
+        <strong class="${rawForClass === undefined || rawForClass === null ? '' : plClass(rawForClass)}">${esc(value)}</strong>
+        <span class="kpi-sub">${esc(sub)}</span>
+      </article>`;
+    $('#perfStats').innerHTML = [
+      stat(t('perf.total'), pctOrDash(total), pa === null ? t('perf.since', { date: fmtDate(first) }) : t('perf.pa', { v: pctOrDash(pa) }), total),
+      stat(t('perf.ytd'), pctOrDash(ytd), hasBench ? t('perf.vsBench', { v: pctOrDash(benchYtd) }) : '', ytd),
+      stat(t('perf.y1'), pctOrDash(y1), t('perf.y1Sub'), y1),
+      stat(t('perf.bench'), pctOrDash(benchTotal), t('perf.benchSub', { s: data.settings.benchSymbol }), benchTotal),
+      stat(t('perf.dd'), pctOrDash(tw.maxDrawdown, false), t('perf.ddSub'), tw.maxDrawdown < -0.0001 ? -1 : 0),
+      stat(t('perf.xirr'), calc.irr === null ? '—' : pctOrDash(calc.irr), t('perf.xirrSub'), calc.irr),
+    ].join('');
+
+    const miss = $('#perfMissing');
+    miss.hidden = !tw.missing.length;
+    miss.textContent = tw.missing.length ? t('perf.missing', { list: tw.missing.join(', ') }) : '';
+
+    const view = thin(pts, 420);
+    const labels = view.map((p) => fmtDate(p.date));
+    const lineDs = (label, values, color, fill) => ({
+      label,
+      data: values,
+      borderColor: color,
+      backgroundColor: fill || color,
+      borderWidth: 2,
+      pointRadius: 0,
+      pointHoverRadius: 4,
+      pointHoverBorderColor: cssVar('--surface'),
+      pointHoverBorderWidth: 2,
+      fill: Boolean(fill),
+      tension: 0,
+      spanGaps: true,
+    });
+    const lineOptions = (fmtY, fmtTick = fmtY) => ({
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 250 },
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: true, position: 'top', align: 'start', labels: { color: cssVar('--ink-2'), boxWidth: 10, boxHeight: 10, usePointStyle: true, pointStyle: 'rectRounded' } },
+        tooltip: { ...tooltipBase(), displayColors: true, callbacks: { label: (c) => ` ${c.dataset.label}: ${fmtY(c.parsed.y)}` } },
+      },
+      scales: {
+        x: { grid: { display: false }, border: { color: cssVar('--axis') }, ticks: { maxTicksLimit: 7, maxRotation: 0 } },
+        y: { grid: { color: cssVar('--grid') }, border: { display: false }, ticks: { callback: (v) => fmtTick(v), maxTicksLimit: 6 } },
+      },
+    });
+
+    const twrSets = [lineDs(t('perf.portfolio'), view.map((p) => E.round((p.index - 1) * 100, 2)), cssVar('--series-1'))];
+    if (hasBench) twrSets.push(lineDs(`${t('perf.benchmark')} (${data.settings.benchSymbol})`, view.map((p) => (p.benchIndex > 0 ? E.round((p.benchIndex - 1) * 100, 2) : null)), cssVar('--series-2')));
+    makeChart('chartTwr', { type: 'line', data: { labels, datasets: twrSets }, options: lineOptions((v) => fmtPct(v, true), (v) => `${Math.round(v)}${pctSuffix()}`) });
+
+    makeChart('chartValue', {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [
+          lineDs(t('perf.value'), view.map((p) => E.round(p.value, 2)), cssVar('--series-1'), cssVar('--series-1-fill')),
+          lineDs(t('perf.invested'), view.map((p) => E.round(p.netInvested, 2)), cssVar('--ink-3')),
+        ],
+      },
+      options: lineOptions((v) => fmtEur0(v)),
+    });
+
+    const years = E.yearlyReturns(pts);
+    $('#perfYearsBody').innerHTML = years
+      .map((y) => {
+        const diff = y.twr !== null && y.bench !== null ? y.twr - y.bench : null;
+        return `
+          <tr>
+            <td class="cell-head" data-label="${esc(t('perf.year'))}"><strong>${esc(y.year)}</strong>${y.partial ? `<span class="sub">${esc(t('perf.partial'))}</span>` : ''}</td>
+            <td class="num" data-label="${esc(t('perf.portfolio'))}"><span class="${y.twr === null ? '' : plClass(y.twr)} strong">${esc(pctOrDash(y.twr))}</span></td>
+            <td class="num" data-label="${esc(t('perf.benchmark'))}">${esc(pctOrDash(y.bench))}</td>
+            <td class="num" data-label="${esc(t('perf.diff'))}"><span class="${diff === null ? '' : plClass(diff)}">${esc(diff === null ? '—' : `${fmtPct(diff * 100, true).replace(pctSuffix(), '')} p. b.`)}</span></td>
+          </tr>`;
+      })
+      .join('');
+    $('#perfSource').textContent = data.history && data.history.source === 'demo'
+      ? t('perf.sourceDemo')
+      : t('perf.sourceSheet', { from: fmtDate(data.history.dates[0]), to: fmtDate(data.history.dates[data.history.dates.length - 1]), when: data.historySync ? fmtDate(data.historySync) : '—' });
+  }
+
+  async function fetchHistory(silent) {
+    const url = data.settings.historyUrl;
+    if (!url) {
+      if (!silent) toast(t('prices.enterUrl'), 'warning');
+      return;
+    }
+    try {
+      const Papa = await loadLib('papa');
+      const sep = url.includes('?') ? '&' : '?';
+      const res = await fetch(`${url}${sep}_ts=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const parsed = Papa.parse((await res.text()).replace(/^﻿/, ''), { header: true, skipEmptyLines: true });
+      const h = E.parseHistory(parsed.data || [], (parsed.meta && parsed.meta.fields) || []);
+      if (!h) throw new Error(t('hist.noRows'));
+      data.history = { ...h, source: 'sheet' };
+      data.historySync = E.localTodayIso();
+      save();
+      refresh();
+      if (!silent) toast(t('hist.loaded', { n: h.dates.length, k: Object.keys(h.series).length }), 'success');
+    } catch (err) {
+      console.error(err);
+      toast(t('hist.error', { msg: err.message }), 'error');
+    }
+  }
+
+  function saveHistoryUrl() {
+    const url = $('#historyUrl').value.trim();
+    if (!/^https:\/\//i.test(url)) {
+      toast(t('prices.invalidUrl'), 'warning');
+      return;
+    }
+    data.settings.historyUrl = url;
+    save();
+    renderShell();
+    fetchHistory(false);
+  }
+
+  async function copyHistorySheet() {
+    const tickers = Array.from(new Set(data.transactions.map((tx) => tx.ticker))).sort();
+    if (!tickers.length) {
+      toast(t('prices.empty'), 'warning');
+      return;
+    }
+    const start = data.transactions.reduce((m, tx) => (tx.date < m ? tx.date : m), E.localTodayIso());
+    const text = E.historySheet(tickers, data.googleMap, start, data.settings.benchSymbol, data.meta);
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(t('hist.copied'), 'success');
+    } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        toast(t('hist.copied'), 'success');
+      } catch (err) {
+        toast(t('prices.copyFail'), 'error');
+      }
+      ta.remove();
+    }
+  }
+
+  async function refreshAll() {
+    if (!data.googleSheetUrl && !data.settings.historyUrl) {
+      switchTab('prices');
+      toast(t('prices.enterUrl'), 'info');
+      return;
+    }
+    if (data.googleSheetUrl) await fetchSheetPrices();
+    if (data.settings.historyUrl) await fetchHistory(false);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tab: Lots
+  // ---------------------------------------------------------------------------
+
+  function renderLots() {
+    const search = ui.lotsSearch.trim().toUpperCase();
+    const rows = calc.openLots.filter((l) =>
+      (!search || l.ticker.includes(search)) && (ui.lotsBroker === 'ALL' || l.broker === ui.lotsBroker));
+    const L = (k) => esc(t(k));
+    $('#lotsBody').innerHTML = rows.length
+      ? rows
+        .map((l) => {
+          const progress = Math.min(100, Math.round((l.daysHeld / 366) * 100));
+          return `
+            <tr>
+              <td class="cell-head" data-label="${L('col.bought')}"><span class="ticker mobile-only">${esc(l.ticker)}</span><span class="date-tag">${esc(fmtDate(l.date))}</span></td>
+              <td data-label="${L('col.broker')}">${brokerBadge(l.broker)}</td>
+              <td class="hide-mobile" data-label="${L('col.ticker')}"><span class="ticker">${esc(l.ticker)}</span></td>
+              <td class="num" data-label="${L('col.qty')}">${esc(fmtQty(l.remaining))}</td>
+              <td class="num" data-label="${L('col.costShare')}">${esc(fmtEur(l.priceEur))}</td>
+              <td class="num strong" data-label="${L('col.value')}">${esc(fmtEur(l.marketValue))}</td>
+              ${plCell(t('col.pl'), l.unrealized, l.unrealizedPct)}
+              <td data-label="${L('col.held')}">
+                <div class="held">
+                  <span>${esc(t('days', { n: l.daysHeld }))}</span>
+                  <div class="progress ${l.isFree ? 'done' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><span style="width:${progress}%"></span></div>
+                </div>
+              </td>
+              <td class="num" data-label="${L('col.status')}">${l.isFree ? statusFree(l.taxFreeFrom) : statusWaiting(l.daysLeft, l.taxFreeFrom)}</td>
+            </tr>`;
+        })
+        .join('')
+      : emptyRow(9, 'lots.empty');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tab: Sales & tax
+  // ---------------------------------------------------------------------------
+
+  function renderTax() {
+    const years = Array.from(new Set(calc.realized.map((r) => r.year))).sort().reverse();
+    ui.taxYear = fillYearSelect($('#taxYear'), years, ui.taxYear, 'tax.allYears');
+    const rep = E.taxReport(calc.realized, ui.taxYear);
+
+    const warn = $('#unmatchedWarn');
+    if (calc.unmatchedSells.length) {
+      const list = calc.unmatchedSells
+        .slice(0, 6)
+        .map((u) => `${u.ticker} (${u.broker}, ${fmtQty(u.qty)} ${t('sh')}, ${fmtDate(u.date)})`)
+        .join(', ');
+      warn.textContent = t('tax.unmatched', { n: calc.unmatchedSells.length, list });
+      warn.hidden = false;
+    } else {
+      warn.hidden = true;
+    }
+
+    const stat = (label, value, sub, cls) => `
+      <article class="stat ${cls || ''}">
+        <span class="kpi-label">${esc(label)}</span>
+        <strong class="${plClass(value)}">${esc(fmtSignedEur(value))}</strong>
+        <span class="kpi-sub">${esc(sub)}</span>
+      </article>`;
+    $('#taxStats').innerHTML = [
+      stat(t('tax.exempt'), rep.exempt.pl, t('tax.flow', { p: fmtEur(rep.exempt.proceeds), c: fmtEur(rep.exempt.cost) }), 'accent-good'),
+      stat(t('tax.taxable'), rep.taxable.pl, t('tax.flow', { p: fmtEur(rep.taxable.proceeds), c: fmtEur(rep.taxable.cost) }), 'accent-warn'),
+      stat(t('tax.base'), rep.taxableBase, t('tax.baseSub')),
+      stat(t('tax.total'), rep.totalPL, t('tax.totalSub', { n: rep.rows.length })),
+    ].join('');
+
+    const L = (k) => esc(t(k));
+    $('#taxBody').innerHTML = rep.rows.length
+      ? rep.rows
+        .map((r) => `
+          <tr>
+            <td class="cell-head" data-label="${L('col.sold')}"><span class="ticker mobile-only">${esc(r.ticker)}</span><span class="date-tag">${esc(fmtDate(r.sellDate))}</span></td>
+            <td data-label="${L('col.bought')}">${esc(fmtDate(r.buyDate))}</td>
+            <td data-label="${L('col.broker')}">${brokerBadge(r.broker)}</td>
+            <td class="hide-mobile" data-label="${L('col.ticker')}"><span class="ticker">${esc(r.ticker)}</span></td>
+            <td class="num" data-label="${L('col.qty')}">${esc(fmtQty(r.qty))}</td>
+            <td class="num" data-label="${L('col.cost')}">${esc(fmtEur(r.buyValue))}</td>
+            <td class="num" data-label="${L('col.proceeds')}">${esc(fmtEur(r.sellValue))}</td>
+            ${plCell(t('col.pl'), r.pl)}
+            <td class="num" data-label="${L('col.held')}">${esc(t('days', { n: r.daysHeld }))}</td>
+            <td class="num" data-label="${L('col.status')}">${r.taxFree
+              ? `<span class="status s-free">${esc(t('status.free'))}</span>`
+              : `<span class="status s-tax">${esc(t('status.taxable'))}</span>`}</td>
+          </tr>`)
+        .join('')
+      : emptyRow(10, 'tax.empty');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tab: Dividends
+  // ---------------------------------------------------------------------------
+
+  function renderDividends() {
+    const years = Array.from(new Set(data.dividends.map((d) => d.date.slice(0, 4)))).sort().reverse();
+    ui.divYear = fillYearSelect($('#divYear'), years, ui.divYear, 'tax.allYears');
+    const rateInput = $('#divRate');
+    if (document.activeElement !== rateInput) rateInput.value = localNum(data.settings.divTaxRate);
+    const rep = E.dividendReport(data.dividends, ui.divYear, data.settings.divTaxRate);
+
+    const stat = (label, value, sub, cls) => `
+      <article class="stat ${cls || ''}">
+        <span class="kpi-label">${esc(label)}</span>
+        <strong>${esc(fmtEur(value))}</strong>
+        <span class="kpi-sub">${esc(sub)}</span>
+      </article>`;
+    $('#divStats').innerHTML = [
+      stat(t('div.gross'), rep.sum.gross, t('div.entries', { n: rep.rows.length })),
+      stat(t('div.withheld'), rep.sum.tax, t('div.avgRate', { pct: fmtPct(rep.avgRatePct) })),
+      stat(t('div.net'), rep.sum.net, t('div.netSub'), 'accent-good'),
+      stat(t('div.topup'), rep.sum.topup, t('div.topupSub'), 'accent-warn'),
+      (() => {
+        const inc = data.income.filter((x) => ui.divYear === 'ALL' || x.date.startsWith(ui.divYear));
+        return stat(t('inc.title'), sum(inc, (x) => x.netEur), t('inc.sub', { n: inc.length, tax: fmtEur(sum(inc, (x) => x.taxEur)) }));
+      })(),
+    ].join('');
+
+    // Monthly bars with every month present, so gaps read as gaps.
+    const months = Object.keys(rep.byMonth).sort();
+    const axis = [];
+    if (months.length) {
+      let [y, m] = months[0].split('-').map(Number);
+      const last = months[months.length - 1];
+      for (let guard = 0; guard < 600; guard++) {
+        const ym = `${y}-${String(m).padStart(2, '0')}`;
+        axis.push(ym);
+        if (ym >= last) break;
+        m += 1;
+        if (m > 12) { m = 1; y += 1; }
+      }
+    }
+    makeChart('chartDivMonthly', {
+      type: 'bar',
+      data: {
+        labels: axis.length ? axis.map(fmtMonth) : [t('noData')],
+        datasets: [{
+          data: axis.length ? axis.map((ym) => E.round(rep.byMonth[ym] || 0, 2)) : [0],
+          backgroundColor: cssVar('--series-1'),
+          hoverBackgroundColor: cssVar('--series-1-hover'),
+          borderRadius: 4,
+          borderSkipped: 'start',
+          maxBarThickness: 22,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 250 },
+        plugins: {
+          legend: { display: false },
+          tooltip: { ...tooltipBase(), callbacks: { label: (c) => ` ${fmtEur(c.parsed.y)}` } },
+        },
+        scales: {
+          x: { grid: { display: false }, border: { color: cssVar('--axis') }, ticks: { maxRotation: 0, autoSkipPadding: 10 } },
+          y: { beginAtZero: true, grid: { color: cssVar('--grid') }, border: { display: false }, ticks: { callback: (v) => fmtEur0(v), maxTicksLimit: 5 } },
+        },
+      },
+    });
+
+    const tickers = Object.entries(rep.byTicker).sort((a, b) => b[1] - a[1]);
+    const topT = tickers.slice(0, 8);
+    if (tickers.length > 8) topT.push([t('ov.other'), sum(tickers.slice(8), (x) => x[1])]);
+    horizontalBars(
+      'chartDivTicker',
+      topT.length ? topT.map((x) => x[0]) : [t('noData')],
+      topT.length ? topT.map((x) => E.round(x[1], 2)) : [0],
+      (c) => ` ${fmtEur(c.parsed.x)}`,
+      (v) => fmtEur0(v)
+    );
+
+    const L = (k) => esc(t(k));
+    $('#divBody').innerHTML = rep.rows.length
+      ? rep.rows
+        .map((d) => `
+          <tr>
+            <td class="cell-head" data-label="${L('col.date')}"><span class="ticker mobile-only">${esc(d.ticker)}</span><span class="date-tag">${esc(fmtDate(d.date))}</span></td>
+            <td data-label="${L('col.broker')}">${brokerBadge(d.broker)}</td>
+            <td class="hide-mobile" data-label="${L('col.ticker')}"><span class="ticker">${esc(d.ticker)}</span></td>
+            <td class="num" data-label="${L('col.gross')}">${esc(fmtEur(d.gross))}</td>
+            <td class="num" data-label="${L('col.withheld')}">${esc(fmtEur(d.tax))}</td>
+            <td class="num" data-label="${L('col.rate')}">${esc(fmtPct(d.ratePct))}</td>
+            <td class="num strong" data-label="${L('col.net')}">${esc(fmtEur(d.net))}</td>
+            <td class="num" data-label="${L('col.topup')}">${esc(fmtEur(d.topup))}</td>
+            <td class="num" data-label="${L('col.action')}"><button type="button" class="btn btn-ghost btn-xs" data-action="delete-div" data-id="${esc(d.id)}">${esc(t('data.delete'))}</button></td>
+          </tr>`)
+        .join('')
+      : emptyRow(9, 'div.empty');
+
+    updateDivPreview();
+  }
+
+  function updateDivTaxModeUi() {
+    $$('[data-action="div-mode"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === ui.divTaxMode)));
+    $('#divTaxLabel').textContent = t(ui.divTaxMode === 'PCT' ? 'div.taxPct' : 'div.taxEur');
+    updateDivPreview();
+  }
+
+  function divFormValues() {
+    const gross = E.parseNum($('#divGross').value);
+    const rawTax = E.parseNum($('#divTax').value) || 0;
+    const tax = ui.divTaxMode === 'PCT' ? (gross || 0) * (rawTax / 100) : rawTax;
+    const safeTax = Math.max(0, Math.min(gross || 0, tax));
+    return { gross, tax: safeTax, net: Math.max(0, (gross || 0) - safeTax) };
+  }
+
+  function updateDivPreview() {
+    $('#divSubmit').textContent = t('div.submit', { net: fmtEur(divFormValues().net) });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tab: Import & trades
+  // ---------------------------------------------------------------------------
+
+  function renderData() {
+    const search = ui.txSearch.trim().toUpperCase();
+    const rows = data.transactions
+      .filter((tx) => !search || tx.ticker.includes(search) || tx.broker.toUpperCase().includes(search))
+      .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    $('#txCount').textContent = t('data.txCount', { n: data.transactions.length });
+    const L = (k) => esc(t(k));
+    const shown = rows.slice(0, 500);
+    $('#txBody').innerHTML = shown.length
+      ? shown
+        .map((tx) => `
+          <tr>
+            <td class="cell-head" data-label="${L('col.date')}"><span class="ticker mobile-only">${esc(tx.ticker)}</span><span class="date-tag">${esc(fmtDate(tx.date))}</span></td>
+            <td data-label="${L('col.broker')}">${brokerBadge(tx.broker)}</td>
+            <td data-label="${L('col.type')}">${tx.type === 'SPLIT'
+              ? `<span class="type">${esc(t('split', { r: formatter('qty').format(tx.ratio) }))}</span>`
+              : `<span class="type ${tx.type === 'BUY' ? 't-buy' : 't-sell'}">${esc(t(tx.type === 'BUY' ? 'buy' : 'sell'))}</span>`}</td>
+            <td class="hide-mobile" data-label="${L('col.ticker')}"><span class="ticker">${esc(tx.ticker)}</span></td>
+            <td class="num" data-label="${L('col.qty')}">${esc(fmtQty(tx.qty))}</td>
+            <td class="num" data-label="${L('col.priceShare')}">${tx.type === 'SPLIT' ? '—' : esc(fmtEur(tx.priceEur))}</td>
+            <td class="num strong" data-label="${L('col.amount')}">${tx.type === 'SPLIT' ? '—' : esc(fmtEur(tx.qty * tx.priceEur))}${tx.ccy
+              ? `<span class="sub" title="${esc(t('fx.title'))}">${esc(`${tx.amountCcy} ${tx.ccy} · ECB ${formatter('qty').format(tx.fxRate)}`)}</span>`
+              : ''}${tx.feeEur ? `<span class="sub">${esc(t('fee', { v: fmtEur(tx.feeEur) }))}</span>` : ''}</td>
+            <td class="num" data-label="${L('col.action')}"><button type="button" class="btn btn-ghost btn-xs" data-action="delete-tx" data-id="${esc(tx.id)}">${esc(t('data.delete'))}</button></td>
+          </tr>`)
+        .join('')
+      : emptyRow(8, 'data.empty');
+  }
+
+  async function handleFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    if (data.demo) {
+      data = { ...emptyData(), ...keptSettings() };
+    }
+    const results = [];
+    for (const file of files) {
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      try {
+        // XTB file names carry the account number (e.g. EUR_12345678_2006-01-01_...).
+        // XTB file names: <CURRENCY>_<account>_<from>_<to>.xlsx, e.g. EUR_12345678_2006-01-01_2026-12-01.xlsx
+        const accountMatch = file.name.match(/(\d{6,})/);
+        const curMatch = file.name.match(/^([A-Z]{3})_\d/);
+        const rangeMatch = file.name.match(/(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})/);
+        const xtbOpts = {
+          account: accountMatch ? accountMatch[1] : 'XTB',
+          currency: curMatch ? curMatch[1] : 'EUR',
+          dateTo: rangeMatch ? rangeMatch[2] : '',
+          eurPer,
+        };
+        if (xtbOpts.currency !== 'EUR') {
+          await loadEcb(xtbOpts.currency, rangeMatch && rangeMatch[1] > '2010-01-01' ? rangeMatch[1] : '2010-01-01', E.localTodayIso());
+        }
+        if (ext === 'csv') {
+          const [Papa, text] = await Promise.all([loadLib('papa'), file.text()]);
+          const clean = text.replace(/^﻿/, '');
+          const parsed = Papa.parse(clean, { header: true, skipEmptyLines: true });
+          const rows = parsed.data || [];
+          const fields = (parsed.meta && parsed.meta.fields) || [];
+          await prepareFx(rows, fields);
+          let res = E.parseT212(rows, fields, { eurPer });
+          if (!res) {
+            const XLSX = await loadLib('xlsx');
+            // raw: keep CSV text as text, so dates are parsed by the engine (as UTC), not by SheetJS.
+            res = E.parseXtbWorkbook(XLSX.read(clean, { type: 'string', raw: true }), XLSX, xtbOpts);
+          }
+          results.push(commitImport(res, file.name));
+        } else if (ext === 'xlsx' || ext === 'xls') {
+          const XLSX = await loadLib('xlsx');
+          const buf = await file.arrayBuffer();
+          // No cellDates: SheetJS would build Dates in local time and shift early-morning times a day back.
+          // Excel serial numbers are converted as UTC in the engine instead.
+          const wb = XLSX.read(new Uint8Array(buf), { type: 'array' });
+          results.push(commitImport(E.parseXtbWorkbook(wb, XLSX, xtbOpts), file.name));
+        } else {
+          results.push({ fileName: file.name, error: t('imp.unsupported', { file: file.name }) });
+        }
+      } catch (err) {
+        console.error(err);
+        results.push({ fileName: file.name, error: t('imp.error', { file: file.name, msg: err.message }) });
+      }
+    }
+    save();
+    refresh();
+    renderImportResults(results);
+    const added = results.filter((r) => r.added);
+    const tx = sum(added, (r) => r.added.tx);
+    const div = sum(added, (r) => r.added.div);
+    const failed = results.find((r) => r.error || r.unknown);
+    if (tx || div) toast(t('imp.toast', { tx, div }), 'success');
+    else if (failed) toast(failed.error || t('imp.unknown', { file: failed.fileName }), 'error');
+    else toast(t('imp.toastNone'), 'info');
+  }
+
+  // ---- ECB reference rates (official daily EUR rates; used for USD-wallet trades) ----
+  const fxRates = {}; // currency -> { dates: [...], eurPer: [...] }
+
+  async function loadEcb(currency, fromIso, toIso) {
+    const have = fxRates[currency];
+    if (have && have.dates.length && have.dates[0] <= fromIso && have.dates[have.dates.length - 1] >= toIso) return;
+    const Papa = await loadLib('papa');
+    const start = E.addDays(fromIso, -14);
+    const url = `https://data-api.ecb.europa.eu/service/data/EXR/D.${encodeURIComponent(currency)}.EUR.SP00.A?startPeriod=${start}&endPeriod=${toIso}&format=csvdata&detail=dataonly`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(t('fx.error', { cur: currency, msg: `HTTP ${res.status}` }));
+    const parsed = Papa.parse(await res.text(), { header: true, skipEmptyLines: true });
+    const pts = (parsed.data || [])
+      .map((r) => ({ d: String(r.TIME_PERIOD || ''), v: Number(r.OBS_VALUE) }))
+      .filter((p) => isIsoDate(p.d) && p.v > 0)
+      .sort((a, b) => a.d.localeCompare(b.d));
+    // ECB quotes units of the currency per 1 EUR; we need EUR per unit.
+    fxRates[currency] = { dates: pts.map((p) => p.d), eurPer: pts.map((p) => 1 / p.v) };
+  }
+
+  // EUR value of 1 unit of `currency` on `date`: that day's ECB rate, or the last one before it
+  // (weekends and holidays), at most 10 days back.
+  function eurPer(currency, date) {
+    const fx = fxRates[currency];
+    if (!fx || !fx.dates.length) return NaN;
+    let lo = 0;
+    let hi = fx.dates.length - 1;
+    if (fx.dates[0] > date) return NaN;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (fx.dates[mid] <= date) lo = mid;
+      else hi = mid - 1;
+    }
+    return E.daysBetween(fx.dates[lo], date) <= 10 ? fx.eurPer[lo] : NaN;
+  }
+
+  // Looks at a CSV for non-EUR amounts and loads the ECB rates they need.
+  async function prepareFx(rows, fields) {
+    const curCols = fields.filter((f) => /^currency \((total|withholding tax)\)$/i.test(String(f).trim()));
+    const timeCol = fields.find((f) => /^time( \(utc\))?$/i.test(String(f).trim()));
+    const actionCol = fields.find((f) => /^action$/i.test(String(f).trim()));
+    if (!curCols.length || !timeCol) return;
+    const need = {};
+    for (const r of rows) {
+      // Only rows the parser actually books (trades, dividends, interest) need a rate.
+      if (actionCol && !/buy|sell|dividend|interest/i.test(String(r[actionCol] || ''))) continue;
+      for (const col of curCols) {
+        const cur = String(r[col] || '').trim().toUpperCase();
+        if (!cur || cur === 'EUR' || !/^[A-Z]{3}$/.test(cur)) continue;
+        const dt = E.parseDateTime(r[timeCol]);
+        if (!dt) continue;
+        const n = need[cur] || (need[cur] = { from: dt.date, to: dt.date });
+        if (dt.date < n.from) n.from = dt.date;
+        if (dt.date > n.to) n.to = dt.date;
+      }
+    }
+    for (const [cur, range] of Object.entries(need)) {
+      await loadEcb(cur, range.from, range.to);
+    }
+  }
+
+  function commitImport(res, fileName) {
+    if (!res || !res.recognized || (!res.txs.length && !res.divs.length && !(res.income || []).length && !Object.keys(res.prices).length)) {
+      return { fileName, unknown: true };
+    }
+    const today = E.localTodayIso();
+    let replaced = 0;
+    let staleSnapshot = false;
+    if (res.broker === 'XTB') {
+      const acct = res.account;
+      const hasClosedRows = data.transactions.some((tx) => tx.src === 'xtb-closed' && (tx.account || 'XTB') === acct);
+      if (res.stats.mode === 'xtbCash' && hasClosedRows) {
+        // A Cash Operations-only file must not add trades next to a full export's positions.
+        res.txs = res.txs.filter((tx) => tx.src !== 'xtb-cash');
+      }
+      if (res.stats.mode === 'xtbFull') {
+        // An older export must not replace the open lots of a newer one.
+        const known = data.xtbSnapshots[acct] || '';
+        staleSnapshot = Boolean(res.replaceOpenSnapshot && known && res.dateTo && res.dateTo < known);
+        if (staleSnapshot) res.txs = res.txs.filter((tx) => tx.src !== 'xtb-open');
+        const before = data.transactions.length;
+        data.transactions = data.transactions.filter((tx) => !(
+          tx.broker === 'XTB' && (tx.account || 'XTB') === acct && (
+            (res.replaceOpenSnapshot && !staleSnapshot && tx.src === 'xtb-open')
+            || tx.src === 'xtb-cash'
+            || (!tx.src && E.isLegacyXtbKey(tx.dedupKey))
+          )
+        ) && !(tx.broker === 'XTB' && !tx.src && E.isLegacyXtbKey(tx.dedupKey)));
+        replaced = before - data.transactions.length;
+        if (res.replaceOpenSnapshot && !staleSnapshot) data.xtbSnapshots[acct] = res.dateTo || today;
+      }
+    }
+    const txKeys = new Set(data.transactions.map((x) => x.dedupKey).filter(Boolean));
+    const divKeys = new Set(data.dividends.map((x) => x.dedupKey).filter(Boolean));
+    const incKeys = new Set(data.income.map((x) => x.dedupKey).filter(Boolean));
+    let addedTx = 0;
+    let addedDiv = 0;
+    let addedInc = 0;
+    let skipped = 0;
+
+    for (const x of res.income || []) {
+      if (x.dedupKey && incKeys.has(x.dedupKey)) continue;
+      incKeys.add(x.dedupKey);
+      data.income.push({ ...x, id: uid('inc') });
+      addedInc++;
+    }
+
+    for (const tx of res.txs) {
+      if (tx.dedupKey && txKeys.has(tx.dedupKey)) { skipped++; continue; }
+      txKeys.add(tx.dedupKey);
+      data.transactions.push({ ...tx, id: uid('tx') });
+      addedTx++;
+    }
+    for (const d of res.divs) {
+      if (d.dedupKey && divKeys.has(d.dedupKey)) { skipped++; continue; }
+      divKeys.add(d.dedupKey);
+      data.dividends.push({ ...d, id: uid('div') });
+      addedDiv++;
+    }
+    for (const [ticker, m] of Object.entries(res.meta)) {
+      const cur = data.meta[ticker] || {};
+      const next = { ...cur };
+      if (m.category && (m.fromOpen || !cur.category)) next.category = m.category;
+      if (m.currency) next.currency = m.currency;
+      if (m.isin) next.isin = m.isin;
+      data.meta[ticker] = next;
+    }
+    for (const [ticker, eur] of Object.entries(res.prices)) {
+      data.prices[ticker] = { eur, src: 'xtb', at: today };
+    }
+    data.demo = false;
+
+    // Reconcile: open XTB quantities after FIFO vs the Open Positions sheet.
+    let mismatch = [];
+    if (res.openQty) {
+      const ours = {};
+      const acctTxs = data.transactions.filter((tx) => tx.broker === 'XTB' && (tx.account || 'XTB') === res.account);
+      E.runFifo(acctTxs, data.prices, today).rawLots.forEach((l) => {
+        ours[l.ticker] = (ours[l.ticker] || 0) + l.remaining;
+      });
+      const tickers = new Set([...Object.keys(ours), ...Object.keys(res.openQty)]);
+      mismatch = Array.from(tickers).filter((tk) => Math.abs((ours[tk] || 0) - (res.openQty[tk] || 0)) > 1e-4);
+    }
+
+    return {
+      fileName,
+      mode: res.stats.mode,
+      added: { tx: Math.max(0, addedTx - replaced), div: addedDiv, inc: addedInc },
+      skipped,
+      prices: Object.keys(res.prices).length,
+      ignored: res.stats.ignored || 0,
+      fxConverted: res.stats.fxConverted || 0,
+      fxMissing: res.stats.fxMissing || 0,
+      stale: staleSnapshot,
+      splits: res.stats.splits || 0,
+      fees: res.stats.fees || 0,
+      mismatch,
+    };
+  }
+
+  function renderImportResults(results) {
+    lastImportResults = results;
+    const box = $('#importResult');
+    box.innerHTML = `<h3 class="mini-title">${esc(t('imp.title'))}</h3>` + results
+      .map((r) => {
+        if (r.error) return `<div class="imp-item imp-error"><strong>${esc(r.fileName)}</strong><span>${esc(r.error)}</span></div>`;
+        if (r.unknown) return `<div class="imp-item imp-error"><strong>${esc(r.fileName)}</strong><span>${esc(t('imp.unknown', { file: r.fileName }))}</span></div>`;
+        const lines = [
+          t(`imp.mode.${r.mode}`),
+          t('imp.added', { tx: r.added.tx, div: r.added.div }),
+          r.skipped ? t('imp.skipped', { n: r.skipped }) : '',
+          r.prices ? t('imp.prices', { n: r.prices }) : '',
+          r.added.inc ? t('imp.income', { n: r.added.inc }) : '',
+          r.fxConverted ? t('imp.fx', { n: r.fxConverted }) : '',
+          r.splits ? t('imp.splits', { n: r.splits }) : '',
+          r.fees ? t('imp.fees', { v: fmtEur(r.fees) }) : '',
+          r.ignored ? t('imp.ignored', { n: r.ignored }) : '',
+        ].filter(Boolean);
+        const warns = [];
+        if (r.mismatch && r.mismatch.length) warns.push(t('imp.mismatch', { list: r.mismatch.slice(0, 8).join(', ') }));
+        if (r.fxMissing) warns.push(t('imp.fxMissing', { n: r.fxMissing }));
+        if (r.stale) warns.push(t('imp.stale'));
+        const warn = warns.map((w) => `<span class="imp-warn">${esc(w)}</span>`).join('');
+        return `<div class="imp-item"><strong>${esc(r.fileName)}</strong>${lines.map((l) => `<span>${esc(l)}</span>`).join('')}${warn}</div>`;
+      })
+      .join('');
+    box.hidden = false;
+  }
+
+  function addManualTx(e) {
+    e.preventDefault();
+    const date = $('#txDate').value;
+    const broker = $('#txBroker').value;
+    const type = $('#txType').value;
+    const ticker = E.cleanTicker($('#txTicker').value);
+    const qty = E.parseNum($('#txQty').value);
+    const price = E.parseNum($('#txPrice').value);
+    if (!date || !ticker || !(qty > E.EPS) || !(price > 0)) {
+      toast(t('toast.txInvalid'), 'warning');
+      return;
+    }
+    const dt = E.parseDateTime(`${date} 12:00:00`);
+    if (data.demo) data = { ...emptyData(), ...keptSettings() };
+    data.transactions.push({
+      id: uid('man'),
+      date: dt.date,
+      datetime: dt.datetime,
+      ts: dt.ts,
+      broker,
+      type,
+      ticker,
+      qty: E.round(qty, 6),
+      priceEur: E.round(price, 4),
+      dedupKey: uid('MAN'),
+    });
+    showAppWhenEmpty = false;
+    save();
+    refresh();
+    $('#txTicker').value = '';
+    $('#txQty').value = '';
+    $('#txPrice').value = '';
+    toast(t('toast.txAdded', { type: t(type === 'BUY' ? 'buy' : 'sell'), qty: fmtQty(qty), ticker }), 'success');
+  }
+
+  function addManualDividend(e) {
+    e.preventDefault();
+    const date = $('#divDate').value;
+    const broker = $('#divBroker').value;
+    const ticker = E.cleanTicker($('#divTicker').value);
+    const v = divFormValues();
+    if (!date || !ticker || !(v.gross > 0)) {
+      toast(t('toast.divInvalid'), 'warning');
+      return;
+    }
+    if (data.demo) data = { ...emptyData(), ...keptSettings() };
+    data.dividends.push({
+      id: uid('div'),
+      date,
+      broker,
+      ticker,
+      grossEur: E.round(v.gross, 4),
+      taxEur: E.round(v.tax, 4),
+      netEur: E.round(v.net, 4),
+      dedupKey: uid('MAN_DIV'),
+    });
+    save();
+    refresh();
+    $('#divTicker').value = '';
+    $('#divGross').value = '';
+    $('#divTax').value = '0';
+    updateDivPreview();
+    toast(t('toast.divAdded', { ticker }), 'success');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tab: Prices (Google Sheets bridge)
+  // ---------------------------------------------------------------------------
+
+  const CURRENCIES = E.GOOGLE_CURRENCIES;
+
+  function mappingTickers() {
+    return calc.positions.map((p) => p.ticker).sort();
+  }
+
+  function renderPrices() {
+    const tickers = mappingTickers();
+    $('#gmapBody').innerHTML = tickers.length
+      ? tickers
+        .map((ticker, i) => {
+          const cfg = E.inferGoogleMapping(ticker, data.googleMap, data.meta);
+          const T = esc(ticker);
+          return `
+            <tr>
+              <td class="cell-head" data-label="${esc(t('col.ticker'))}"><span class="ticker">${T}</span></td>
+              <td data-label="${esc(t('prices.colSymbol'))}"><input class="input input-sm mono" type="text" value="${esc(cfg.symbol)}" data-change="gmap" data-field="symbol" data-ticker="${T}" aria-label="${esc(`${t('prices.colSymbol')} ${ticker}`)}" /></td>
+              <td data-label="${esc(t('prices.colCurrency'))}"><select class="input input-sm" data-change="gmap" data-field="currency" data-ticker="${T}" aria-label="${esc(`${t('prices.colCurrency')} ${ticker}`)}">${CURRENCIES.map((c) => `<option value="${c}"${cfg.currency === c ? ' selected' : ''}>${c}</option>`).join('')}</select></td>
+              <td data-label="${esc(t('prices.colDivider'))}"><select class="input input-sm" data-change="gmap" data-field="divider" data-ticker="${T}" aria-label="${esc(`${t('prices.colDivider')} ${ticker}`)}"><option value="1"${cfg.divider === 1 ? ' selected' : ''}>1</option><option value="100"${cfg.divider === 100 ? ' selected' : ''}>100 (GBX)</option></select></td>
+              <td data-label="${esc(t('prices.colFormula'))}"><code class="formula">${esc(E.googleFormula(i + 2, cfg.currency, cfg.divider))}</code></td>
+            </tr>`;
+        })
+        .join('')
+      : emptyRow(5, 'prices.empty');
+
+    const urlInput = $('#gsheetUrl');
+    if (document.activeElement !== urlInput) urlInput.value = data.googleSheetUrl || '';
+    const status = $('#gsheetStatus');
+    status.className = `status-line ${data.googleSheetUrl ? 'on' : ''}`;
+    status.textContent = data.googleSheetUrl
+      ? (data.lastSync ? t('prices.connected', { when: data.lastSync }) : t('prices.connectedNever'))
+      : t('prices.none');
+
+    // Step 3: price history for TWR
+    const histInput = $('#historyUrl');
+    if (document.activeElement !== histInput) histInput.value = data.settings.historyUrl || '';
+    const benchInput = $('#benchSymbol');
+    if (document.activeElement !== benchInput) benchInput.value = data.settings.benchSymbol;
+    const hs = $('#historyStatus');
+    const h = data.history;
+    hs.className = `status-line ${h && h.source !== 'demo' ? 'on' : ''}`;
+    hs.textContent = h && h.source !== 'demo'
+      ? t('hist.status', { from: fmtDate(h.dates[0]), to: fmtDate(h.dates[h.dates.length - 1]), k: Object.keys(h.series).length, when: data.historySync ? fmtDate(data.historySync) : '—' })
+      : t('hist.none');
+  }
+
+  function updateMapping(ticker, field, value) {
+    const current = { ...E.inferGoogleMapping(ticker, data.googleMap, data.meta) };
+    if (field === 'symbol') current.symbol = E.cleanMapping({ symbol: value }).symbol;
+    if (field === 'currency') {
+      current.currency = value;
+      if (value === 'GBX') current.divider = 100;
+      else if (current.divider === 100) current.divider = 1;
+    }
+    if (field === 'divider') current.divider = Number(value) === 100 ? 100 : 1;
+    data.googleMap[ticker] = current;
+    save();
+    renderPrices();
+  }
+
+  async function copyMapping() {
+    const tickers = mappingTickers();
+    if (!tickers.length) {
+      toast(t('prices.empty'), 'warning');
+      return;
+    }
+    const lines = ['Ticker\tGoogleSymbol\tCurrency\tPriceEUR'];
+    tickers.forEach((ticker, i) => {
+      const cfg = E.inferGoogleMapping(ticker, data.googleMap, data.meta);
+      lines.push(`${ticker}\t${cfg.symbol}\t${cfg.currency}\t${E.googleFormula(i + 2, cfg.currency, cfg.divider)}`);
+    });
+    const text = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(t('prices.copied'), 'success');
+    } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        toast(t('prices.copied'), 'success');
+      } catch (err) {
+        toast(t('prices.copyFail'), 'error');
+      }
+      ta.remove();
+    }
+  }
+
+  function saveSheetUrl() {
+    const url = $('#gsheetUrl').value.trim();
+    if (!url) {
+      toast(t('prices.enterUrl'), 'warning');
+      return;
+    }
+    if (!/^https:\/\//i.test(url)) {
+      toast(t('prices.invalidUrl'), 'warning');
+      return;
+    }
+    data.googleSheetUrl = url;
+    save();
+    renderShell();
+    fetchSheetPrices();
+  }
+
+  async function fetchSheetPrices(silent) {
+    if (!data.googleSheetUrl) {
+      switchTab('prices');
+      toast(t('prices.enterUrl'), 'info');
+      return;
+    }
+    const icon = $('#refreshIcon');
+    icon.classList.add('spin');
+    try {
+      const Papa = await loadLib('papa');
+      const sep = data.googleSheetUrl.includes('?') ? '&' : '?';
+      const res = await fetch(`${data.googleSheetUrl}${sep}_ts=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const parsed = Papa.parse((await res.text()).replace(/^﻿/, ''), { header: true, skipEmptyLines: true });
+      const today = E.localTodayIso();
+      let updated = 0;
+      (parsed.data || []).forEach((row) => {
+        const keys = Object.keys(row);
+        const tickerKey = keys.find((k) => k.toLowerCase().includes('ticker')) || keys[0];
+        const priceKey = keys.find((k) => k.toLowerCase().includes('price')) || keys[keys.length - 1];
+        const ticker = E.cleanTicker(row[tickerKey]);
+        const price = E.parseNum(row[priceKey]);
+        if (ticker && price > 0) {
+          data.prices[ticker] = { eur: price, src: 'google', at: today };
+          updated++;
+        }
+      });
+      if (!updated) throw new Error(t('prices.noRows'));
+      const now = new Date();
+      data.lastSync = `${fmtDate(today)} ${now.toLocaleTimeString(ui.lang === 'sk' ? 'sk-SK' : 'en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+      save();
+      refresh();
+      if (!silent) toast(t('prices.updated', { n: updated }), 'success');
+    } catch (err) {
+      console.error(err);
+      toast(t('prices.fetchError', { msg: err.message }), 'error');
+    } finally {
+      icon.classList.remove('spin');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Backup, restore, reset, CSV export
+  // ---------------------------------------------------------------------------
+
+  function download(filename, content, type) {
+    const blob = new Blob([content], { type });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportBackup() {
+    const payload = { ...data, exportedAt: new Date().toISOString(), app: 'fifo-tracker' };
+    download(`fifo-portfolio-backup-${E.localTodayIso()}.json`, JSON.stringify(payload, null, 2), 'application/json');
+    toast(t('toast.backup'), 'success');
+  }
+
+  function restoreBackup(file) {
+    if (!file) return;
+    file.text()
+      .then((text) => {
+        const parsed = JSON.parse(text);
+        if (!parsed || !Array.isArray(parsed.transactions)) throw new Error(t('toast.invalidBackup'));
+        data = normalizeData(parsed);
+        data.demo = false;
+        showAppWhenEmpty = false;
+        save();
+        refresh();
+        toast(t('toast.restored', { tx: data.transactions.length, div: data.dividends.length }), 'success');
+      })
+      .catch((err) => toast(t('toast.restoreError', { msg: err.message }), 'error'));
+  }
+
+  function resetAll() {
+    const settings = data.settings;
+    data = { ...emptyData(), settings };
+    Object.values(V2_KEYS).forEach(safeRemove);
+    save();
+    showAppWhenEmpty = false;
+    $('#importResult').hidden = true;
+    lastImportResults = null;
+    refresh();
+    toast(t('toast.reset'), 'info');
+  }
+
+  function deleteBroker(broker) {
+    data.transactions = data.transactions.filter((tx) => tx.broker !== broker);
+    data.dividends = data.dividends.filter((d) => d.broker !== broker);
+    data.income = data.income.filter((x) => x.broker !== broker);
+    save();
+    refresh();
+    toast(t('toast.brokerDeleted', { b: BROKER_NAMES[broker] || broker }), 'info');
+  }
+
+  function csvExport(filename, header, rows) {
+    const sep = ui.lang === 'sk' ? ';' : ',';
+    const num = (v, d = 2) => {
+      const s = (Number(v) || 0).toFixed(d);
+      return ui.lang === 'sk' ? s.replace('.', ',') : s;
+    };
+    const cellOut = (v) => {
+      const s = typeof v === 'number' ? num(v) : String(v === null || v === undefined ? '' : v);
+      // Neutralise spreadsheet formulas and quote when needed.
+      const safe = /^[=+\-@\t\r]/.test(s) && typeof v !== 'number' ? `'${s}` : s;
+      return safe.includes(sep) || /["\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+    };
+    const lines = [header, ...rows].map((r) => r.map(cellOut).join(sep));
+    download(filename, '﻿' + lines.join('\r\n'), 'text/csv;charset=utf-8');
+  }
+
+  function exportTaxCsv() {
+    const rep = E.taxReport(calc.realized, ui.taxYear);
+    csvExport(
+      `fifo-sales-${ui.taxYear === 'ALL' ? 'all' : ui.taxYear}.csv`,
+      [t('col.sold'), t('col.bought'), t('col.broker'), t('col.ticker'), t('col.qty'), `${t('col.cost')} (EUR)`, `${t('col.proceeds')} (EUR)`, `${t('col.pl')} (EUR)`, t('col.held'), t('col.status')],
+      rep.rows.map((r) => [r.sellDate, r.buyDate, r.broker, r.ticker, localNum(r.qty), r.buyValue, r.sellValue, r.pl, String(r.daysHeld), t(r.taxFree ? 'status.free' : 'status.taxable')])
+    );
+  }
+
+  function exportDivCsv() {
+    const rep = E.dividendReport(data.dividends, ui.divYear, data.settings.divTaxRate);
+    csvExport(
+      `dividends-${ui.divYear === 'ALL' ? 'all' : ui.divYear}.csv`,
+      [t('col.date'), t('col.broker'), t('col.ticker'), `${t('col.gross')} (EUR)`, `${t('col.withheld')} (EUR)`, `${t('col.rate')} (%)`, `${t('col.net')} (EUR)`, `${t('col.topup')} (EUR)`],
+      rep.rows.map((d) => [d.date, d.broker, d.ticker, d.gross, d.tax, d.ratePct, d.net, d.topup])
+    );
+  }
+
+  // Settings that survive switching between demo and real data (no trades are involved).
+  function keptSettings() {
+    const realHistory = data.history && data.history.source !== 'demo';
+    return {
+      settings: data.settings,
+      googleSheetUrl: data.googleSheetUrl,
+      googleMap: data.googleMap,
+      lastSync: data.lastSync,
+      history: realHistory ? data.history : null,
+      historySync: realHistory ? data.historySync : '',
+    };
+  }
+
+  function loadDemo() {
+    const demo = window.FT.demo.build(E.localTodayIso(), E.addDays);
+    data = normalizeData({ ...keptSettings(), ...demo });
+    data.demo = true;
+    save();
+    refresh();
+    switchTab('overview');
+    toast(t('toast.demoLoaded'), 'success');
+  }
+
+  function clearDemo() {
+    data = { ...emptyData(), ...keptSettings() };
+    save();
+    refresh();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Events
+  // ---------------------------------------------------------------------------
+
+  const actions = {
+    import: () => $('#fileInput').click(),
+    restore: () => $('#restoreInput').click(),
+    demo: loadDemo,
+    'clear-demo': clearDemo,
+    manual: () => {
+      showAppWhenEmpty = true;
+      renderShell();
+      switchTab('data');
+      $('#txTicker').focus();
+    },
+    backup: exportBackup,
+    reset: () => confirmAction(t('confirm.reset'), resetAll),
+    'delete-broker': (el) => {
+      const b = el.dataset.broker;
+      confirmAction(t('confirm.deleteBroker', { b: BROKER_NAMES[b] || b }), () => deleteBroker(b));
+    },
+    'delete-tx': (el) => {
+      data.transactions = data.transactions.filter((tx) => tx.id !== el.dataset.id);
+      save();
+      refresh();
+      toast(t('toast.deleted'), 'info');
+    },
+    'delete-div': (el) => {
+      data.dividends = data.dividends.filter((d) => d.id !== el.dataset.id);
+      save();
+      refresh();
+      toast(t('toast.deleted'), 'info');
+    },
+    lang: () => {
+      ui.lang = ui.lang === 'sk' ? 'en' : 'sk';
+      safeSet(LANG_KEY, ui.lang);
+      applyStaticI18n();
+      refresh();
+      if (lastImportResults) renderImportResults(lastImportResults);
+    },
+    'refresh-prices': refreshAll,
+    'load-history': saveHistoryUrl,
+    'copy-history': copyHistorySheet,
+    'goto-prices': () => {
+      switchTab('prices');
+      const el = $('#historyCard');
+      if (el) el.scrollIntoView({ block: 'start' });
+    },
+    'load-gsheet': saveSheetUrl,
+    'copy-gsheet': copyMapping,
+    'export-tax': exportTaxCsv,
+    'export-div': exportDivCsv,
+    'div-mode': (el) => {
+      ui.divTaxMode = el.dataset.mode === 'PCT' ? 'PCT' : 'EUR';
+      updateDivTaxModeUi();
+    },
+  };
+
+  function bindEvents() {
+    document.addEventListener('click', (e) => {
+      const tabBtn = e.target.closest('[data-tab]');
+      if (tabBtn) {
+        switchTab(tabBtn.dataset.tab);
+        return;
+      }
+      const el = e.target.closest('[data-action]');
+      if (el && actions[el.dataset.action]) {
+        e.preventDefault();
+        actions[el.dataset.action](el, e);
+      }
+    });
+
+    // Arrow-key navigation between tabs.
+    $('.tabs').addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      const idx = TABS.indexOf(ui.tab);
+      const next = TABS[(idx + (e.key === 'ArrowRight' ? 1 : -1) + TABS.length) % TABS.length];
+      switchTab(next, true);
+      e.preventDefault();
+    });
+
+    document.addEventListener('input', (e) => {
+      const key = e.target.dataset.input;
+      if (key) {
+        ui[key] = e.target.value;
+        renderTab(ui.tab);
+        return;
+      }
+      if (e.target.id === 'divGross' || e.target.id === 'divTax') updateDivPreview();
+    });
+
+    document.addEventListener('change', (e) => {
+      const el = e.target;
+      const kind = el.dataset.change;
+      if (kind === 'price') {
+        const val = E.parseNum(el.value);
+        if (!(val > 0)) {
+          toast(t('price.invalid'), 'warning');
+          renderTab(ui.tab);
+          return;
+        }
+        data.prices[el.dataset.ticker] = { eur: val, src: 'manual', at: E.localTodayIso() };
+        save();
+        refresh();
+        toast(t('price.set', { ticker: el.dataset.ticker, price: fmtEur(val) }), 'success');
+      } else if (kind === 'gmap') {
+        updateMapping(el.dataset.ticker, el.dataset.field, el.value);
+      } else if (kind === 'bench') {
+        data.settings.benchSymbol = E.cleanMapping({ symbol: el.value }).symbol || 'ETR:VWCE';
+        save();
+        renderPrices();
+      } else if (kind === 'div-rate') {
+        const val = E.parseNum(el.value);
+        if (Number.isFinite(val) && val >= 0 && val <= 100) {
+          data.settings.divTaxRate = val;
+          save();
+          renderDividends();
+          toast(t('toast.rateSaved', { pct: fmtPct(val) }), 'success');
+        } else {
+          renderDividends();
+        }
+      }
+    });
+
+    $('#fileInput').addEventListener('change', (e) => {
+      handleFiles(e.target.files);
+      e.target.value = '';
+    });
+    $('#restoreInput').addEventListener('change', (e) => {
+      restoreBackup(e.target.files[0]);
+      e.target.value = '';
+    });
+
+    $('#txForm').addEventListener('submit', addManualTx);
+    $('#divForm').addEventListener('submit', addManualDividend);
+
+    // Drag & drop on any [data-dropzone]; also stop the browser from opening dropped files elsewhere.
+    ['dragenter', 'dragover'].forEach((type) => {
+      document.addEventListener(type, (e) => {
+        if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+        e.preventDefault();
+        const zone = e.target.closest && e.target.closest('[data-dropzone]');
+        $$('[data-dropzone]').forEach((z) => z.classList.toggle('dragging', z === zone));
+      });
+    });
+    document.addEventListener('dragleave', (e) => {
+      if (e.relatedTarget === null) $$('[data-dropzone]').forEach((z) => z.classList.remove('dragging'));
+    });
+    document.addEventListener('drop', (e) => {
+      if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+      e.preventDefault();
+      $$('[data-dropzone]').forEach((z) => z.classList.remove('dragging'));
+      if (e.target.closest && e.target.closest('[data-dropzone]')) handleFiles(e.dataTransfer.files);
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Boot
+  // ---------------------------------------------------------------------------
+
+  function init() {
+    const params = new URLSearchParams(window.location.search);
+    const paramLang = params.get('lang');
+    const storedLang = safeGet(LANG_KEY);
+    // Slovak by default; English only when chosen with the toggle (or ?lang=en).
+    if (paramLang === 'sk' || paramLang === 'en') ui.lang = paramLang;
+    else ui.lang = storedLang === 'en' ? 'en' : 'sk';
+    const storedTab = safeGet(TAB_KEY);
+    if (TABS.includes(storedTab)) ui.tab = storedTab;
+
+    load();
+    // ?demo=1 (used by the portfolio link) shows sample data, but never over real data.
+    if (params.has('demo') && !hasData()) {
+      const demo = window.FT.demo.build(E.localTodayIso(), E.addDays);
+      data = normalizeData({ ...keptSettings(), ...demo });
+      data.demo = true;
+      ui.tab = 'overview';
+      save();
+    }
+    if (params.has('demo') || paramLang) {
+      params.delete('demo');
+      params.delete('lang');
+      const qs = params.toString();
+      try {
+        history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
+      } catch (e) {
+        /* file:// may refuse replaceState */
+      }
+    }
+    // Deep link to a tab, e.g. fifo-tracker/#performance
+    const hashTab = window.location.hash.replace('#', '');
+    if (TABS.includes(hashTab)) ui.tab = hashTab;
+    const today = E.localTodayIso();
+    $('#txDate').value = today;
+    $('#divDate').value = today;
+
+    applyStaticI18n();
+    bindEvents();
+    calc = compute();
+    renderShell();
+    renderKpis();
+    switchTab(ui.tab);
+    // Charts measure their labels; re-render once the web font is in so nothing is clipped.
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => renderTab(ui.tab));
+
+    // Keep prices and history fresh without a click: once per page load / once a day.
+    if (!data.demo && hasData()) {
+      if (data.googleSheetUrl) fetchSheetPrices(true);
+      if (data.settings.historyUrl && data.historySync !== E.localTodayIso()) fetchHistory(true);
+    }
+  }
+
+  // Expose a tiny surface for debugging in the console.
+  window.FT.app = { get data() { return data; }, get calc() { return calc; }, refresh };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();

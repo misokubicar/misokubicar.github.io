@@ -1,0 +1,5 @@
+# Never commit personal broker data (exports, backups)
+*.xlsx
+*.xls
+*.csv
+*backup*.json

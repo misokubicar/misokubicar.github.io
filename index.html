@@ -494,6 +494,18 @@
       border-color: rgba(255, 255, 255, 0.12);
     }
 
+    .project-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .project-links .btn {
+      padding: 8px 14px;
+      font-size: 12.5px;
+      text-decoration: none;
+    }
+
     /* Skills & Tools */
     .skills-card {
       display: flex;
@@ -1010,13 +1022,21 @@
                 <span class="badge">Personal Project</span>
               </div>
               <p class="card-text">
-                Local web app that processes CSV exports from XTB and Trading 212. Automatically tracks the 365-day tax-exemption holding period, received dividends, and true portfolio performance.
+                Browser app for XTB and Trading 212 exports. Matches every sale to its purchase lot (FIFO), tracks the Slovak 1-year tax-exemption test lot by lot, and reports dividends after withholding tax and the money-weighted return (XIRR). No data leaves the browser.
               </p>
             </div>
             <div class="tag-row">
-              <span class="mono-tag">XTB / T212 CSV</span>
+              <span class="mono-tag">XTB / T212 import</span>
               <span class="mono-tag">FIFO</span>
-              <span class="mono-tag">365-Day Tax Test</span>
+              <span class="mono-tag">1-Year Tax Test</span>
+              <span class="mono-tag">XIRR</span>
+            </div>
+            <div class="project-links">
+              <a class="btn btn-primary" href="fifo-tracker/?demo=1">
+                Open the app
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+              </a>
+              <a class="btn btn-secondary" href="https://github.com/misokubicar/misokubicar.github.io/tree/main/fifo-tracker" target="_blank" rel="noopener noreferrer">Source code</a>
             </div>
           </article>
 

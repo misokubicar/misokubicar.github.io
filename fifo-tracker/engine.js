@@ -1,0 +1,1430 @@
+/*
+ * FIFO Portfolio & Dividend Tracker: calculation engine.
+ * Pure functions only (no DOM, no storage), so every number shown in the UI
+ * can be traced back to one place.
+ */
+(function (root) {
+  'use strict';
+
+  const EPS = 1e-6;
+  const DAY_MS = 86400000;
+
+  const round = (value, decimals) => {
+    const f = 10 ** decimals;
+    return Math.round(value * f) / f;
+  };
+
+  const pad2 = (n) => String(n).padStart(2, '0');
+
+  // ---------------------------------------------------------------------------
+  // Basic parsing helpers
+  // ---------------------------------------------------------------------------
+
+  // Keeps the exchange suffix (ABEA.DE, AAPL.US), drops spaces and XTB's "_9" suffix.
+  function cleanTicker(raw) {
+    if (raw === null || raw === undefined) return '';
+    return String(raw).trim().toUpperCase().replace(/\s+/g, '').replace(/_[0-9]+$/, '');
+  }
+
+  // Parses numbers written as 1234.5, 1 234,5, 1.234,5 or 1,234.5.
+  function parseNum(val) {
+    if (typeof val === 'number') return Number.isFinite(val) ? val : NaN;
+    if (val === null || val === undefined || val === '') return NaN;
+    let s = String(val).trim().replace(/ /g, '').replace(/\s+/g, '');
+    if (s === '' || s === '-') return NaN;
+    if (s.includes(',') && !s.includes('.')) {
+      s = s.replace(',', '.');
+    } else if (s.includes(',') && s.includes('.')) {
+      if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+        s = s.replace(/\./g, '').replace(',', '.');
+      } else {
+        s = s.replace(/,/g, '');
+      }
+    }
+    s = s.replace(/[^0-9.-]/g, '');
+    const parsed = parseFloat(s);
+    return Number.isFinite(parsed) ? parsed : NaN;
+  }
+
+  function fromDate(dt) {
+    const iso = dt.toISOString();
+    return { date: iso.slice(0, 10), datetime: iso.slice(0, 19).replace('T', ' '), ts: dt.getTime() };
+  }
+
+  function fromParts(y, mo, d, hh, mm, ss) {
+    const date = `${y}-${pad2(mo)}-${pad2(d)}`;
+    const time = `${pad2(hh || 0)}:${pad2(mm || 0)}:${pad2(ss || 0)}`;
+    const ts = Date.parse(`${date}T${time}Z`);
+    if (Number.isNaN(ts)) return null;
+    return { date, datetime: `${date} ${time}`, ts };
+  }
+
+  // Accepts Date objects, Excel serial numbers, ISO strings and DD.MM.YYYY [HH:mm[:ss]].
+  function parseDateTime(input) {
+    if (input === null || input === undefined || input === '') return null;
+    if (input instanceof Date) return Number.isNaN(input.getTime()) ? null : fromDate(input);
+    if (typeof input === 'number' && input > 20000 && input < 90000) {
+      const dt = new Date(Math.round((input - 25569) * DAY_MS));
+      return Number.isNaN(dt.getTime()) ? null : fromDate(dt);
+    }
+    const str = String(input).trim();
+    if (!str) return null;
+    if (/^\d{5}(\.\d+)?$/.test(str)) return parseDateTime(parseFloat(str));
+
+    let m = str.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+    if (m) return fromParts(m[1], m[2], m[3], m[4], m[5], m[6]);
+
+    m = str.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+    if (m) return fromParts(m[3], m[2], m[1], m[4], m[5], m[6]);
+
+    const dt = new Date(str);
+    return Number.isNaN(dt.getTime()) ? null : fromDate(dt);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Dates and the Slovak 1-year holding test
+  // ---------------------------------------------------------------------------
+
+  const isoMs = (iso) => Date.parse(String(iso).slice(0, 10) + 'T00:00:00Z');
+
+  function localTodayIso() {
+    const d = new Date();
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+
+  function addDays(iso, days) {
+    const d = new Date(isoMs(iso));
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function daysBetween(fromIso, toIso) {
+    return Math.round((isoMs(toIso) - isoMs(fromIso)) / DAY_MS);
+  }
+
+  // The sale is exempt when the time between purchase and sale EXCEEDS one year,
+  // i.e. from the day after the purchase anniversary. A period counted in years
+  // ends on the same-numbered day; if the month has no such day (29 Feb), it ends
+  // on the month's last day. This replaces the old "> 365 days" rule, which was
+  // one day off whenever a 29 February fell inside the holding period.
+  function taxFreeFrom(buyIso) {
+    const [y, m, d] = String(buyIso).slice(0, 10).split('-').map(Number);
+    const lastDay = new Date(Date.UTC(y + 1, m, 0)).getUTCDate();
+    const anniversary = Date.UTC(y + 1, m - 1, Math.min(d, lastDay));
+    return new Date(anniversary + DAY_MS).toISOString().slice(0, 10);
+  }
+
+  // ---------------------------------------------------------------------------
+  // FIFO engine
+  // ---------------------------------------------------------------------------
+
+  function txTs(tx) {
+    return Number.isFinite(tx.ts) ? tx.ts : isoMs(tx.date);
+  }
+
+  // Chronological; on an identical timestamp a BUY always goes before a SELL.
+  function sortTransactions(txs) {
+    return [...txs].sort((a, b) => {
+      const d = txTs(a) - txTs(b);
+      if (d !== 0) return d;
+      if (a.type !== b.type) return a.type === 'BUY' ? -1 : 1;
+      return String(a.id).localeCompare(String(b.id));
+    });
+  }
+
+  function storedPrice(prices, ticker) {
+    const p = prices ? prices[ticker] : undefined;
+    const v = typeof p === 'number' ? p : p && p.eur;
+    return Number.isFinite(v) && v > 0 ? v : NaN;
+  }
+
+  /**
+   * Matches every SELL against the oldest open BUY lots of the same ticker at the
+   * same broker (shares bought at XTB can only be sold at XTB).
+   */
+  function runFifo(transactions, prices, today) {
+    const queues = new Map();
+    const realized = [];
+    const unmatchedSells = [];
+    const lastTrade = {};
+
+    for (const tx of sortTransactions(transactions)) {
+      const ticker = cleanTicker(tx.ticker);
+      const qty = Number(tx.qty);
+      const price = Number(tx.priceEur);
+      if (!ticker || !(qty > EPS) || !(price >= 0) || !tx.date) continue;
+
+      const key = `${tx.broker}|${ticker}`;
+      if (!queues.has(key)) queues.set(key, []);
+      const queue = queues.get(key);
+
+      // Stock split: every open lot keeps its purchase date (holding test) and total cost,
+      // but gets ratio× more shares at 1/ratio of the price.
+      if (tx.type === 'SPLIT') {
+        const ratio = Number(tx.ratio);
+        if (!(ratio > 0)) continue;
+        for (const lot of queue) {
+          lot.qty = round(lot.qty * ratio, 9);
+          lot.remaining = round(lot.remaining * ratio, 9);
+          lot.priceEur /= ratio;
+          lot.splitRatio = (lot.splitRatio || 1) * ratio;
+        }
+        if (lastTrade[ticker] > 0) lastTrade[ticker] /= ratio;
+        continue;
+      }
+
+      lastTrade[ticker] = price;
+
+      if (tx.type === 'BUY') {
+        queue.push({
+          id: tx.id,
+          date: tx.date,
+          ts: txTs(tx),
+          broker: tx.broker,
+          ticker,
+          qty,
+          remaining: qty,
+          priceEur: price,
+        });
+        continue;
+      }
+      if (tx.type !== 'SELL') continue;
+
+      let toSell = qty;
+      while (toSell > EPS && queue.length > 0) {
+        const lot = queue[0];
+        const matched = Math.min(toSell, lot.remaining);
+        const freeFrom = taxFreeFrom(lot.date);
+        const buyValue = matched * lot.priceEur;
+        const sellValue = matched * price;
+        realized.push({
+          sellId: tx.id,
+          lotId: lot.id,
+          sellDate: tx.date,
+          buyDate: lot.date,
+          year: tx.date.slice(0, 4),
+          ticker,
+          broker: tx.broker,
+          qty: round(matched, 9),
+          buyPriceEur: lot.priceEur,
+          sellPriceEur: price,
+          buyValue,
+          sellValue,
+          pl: sellValue - buyValue,
+          daysHeld: daysBetween(lot.date, tx.date),
+          taxFree: tx.date >= freeFrom,
+          taxFreeFrom: freeFrom,
+        });
+        lot.remaining = round(lot.remaining - matched, 9);
+        toSell = round(toSell - matched, 9);
+        if (lot.remaining <= EPS) queue.shift();
+      }
+      if (toSell > EPS) {
+        unmatchedSells.push({ id: tx.id, date: tx.date, ticker, broker: tx.broker, qty: toSell });
+      }
+    }
+
+    const openLots = [];
+    const posMap = new Map();
+    const brokerValues = {};
+    let totalValue = 0;
+    let totalCost = 0;
+    let taxFreeValue = 0;
+
+    for (const queue of queues.values()) {
+      for (const lot of queue) {
+        if (lot.remaining <= EPS) continue;
+        const ticker = lot.ticker;
+        const stored = storedPrice(prices, ticker);
+        const priceSrc = Number.isFinite(stored) ? (prices[ticker].src || 'manual') : 'trade';
+        const currentPrice = Number.isFinite(stored) ? stored : lastTrade[ticker];
+        const freeFrom = taxFreeFrom(lot.date);
+        const isFree = today >= freeFrom;
+        const costBasis = lot.remaining * lot.priceEur;
+        const marketValue = lot.remaining * currentPrice;
+        const unrealized = marketValue - costBasis;
+
+        openLots.push({
+          ...lot,
+          currentPrice,
+          costBasis,
+          marketValue,
+          unrealized,
+          unrealizedPct: costBasis > 0 ? (unrealized / costBasis) * 100 : 0,
+          daysHeld: daysBetween(lot.date, today),
+          taxFreeFrom: freeFrom,
+          isFree,
+          daysLeft: isFree ? 0 : daysBetween(today, freeFrom),
+        });
+
+        totalValue += marketValue;
+        totalCost += costBasis;
+        if (isFree) taxFreeValue += marketValue;
+        brokerValues[lot.broker] = (brokerValues[lot.broker] || 0) + marketValue;
+
+        if (!posMap.has(ticker)) {
+          posMap.set(ticker, {
+            ticker,
+            brokers: new Set(),
+            qty: 0,
+            costBasis: 0,
+            marketValue: 0,
+            taxFreeValue: 0,
+            currentPrice,
+            priceSrc,
+            priceAt: prices && prices[ticker] && prices[ticker].at ? prices[ticker].at : '',
+          });
+        }
+        const p = posMap.get(ticker);
+        p.brokers.add(lot.broker);
+        p.qty = round(p.qty + lot.remaining, 9);
+        p.costBasis += costBasis;
+        p.marketValue += marketValue;
+        if (isFree) p.taxFreeValue += marketValue;
+      }
+    }
+
+    const positions = Array.from(posMap.values())
+      .map((p) => {
+        const unrealized = p.marketValue - p.costBasis;
+        return {
+          ...p,
+          brokers: Array.from(p.brokers).sort(),
+          avgCost: p.qty > 0 ? p.costBasis / p.qty : 0,
+          unrealized,
+          unrealizedPct: p.costBasis > 0 ? (unrealized / p.costBasis) * 100 : 0,
+          weightPct: totalValue > 0 ? (p.marketValue / totalValue) * 100 : 0,
+          taxFreePct: p.marketValue > 0 ? (p.taxFreeValue / p.marketValue) * 100 : 0,
+        };
+      })
+      .sort((a, b) => b.marketValue - a.marketValue);
+
+    openLots.sort((a, b) => a.ts - b.ts);
+    // Buys of the same ticker at the same broker on the same day share the holding test,
+    // so they are shown as one lot (weighted average cost).
+    const dayLots = [];
+    const dayIndex = new Map();
+    for (const lot of openLots) {
+      const key = `${lot.broker}|${lot.ticker}|${lot.date}`;
+      if (!dayIndex.has(key)) {
+        dayIndex.set(key, dayLots.length);
+        dayLots.push({ ...lot, buys: 1 });
+        continue;
+      }
+      const g = dayLots[dayIndex.get(key)];
+      g.remaining = round(g.remaining + lot.remaining, 6);
+      g.costBasis += lot.costBasis;
+      g.marketValue += lot.marketValue;
+      g.unrealized = g.marketValue - g.costBasis;
+      g.unrealizedPct = g.costBasis > 0 ? (g.unrealized / g.costBasis) * 100 : 0;
+      g.priceEur = g.remaining > 0 ? g.costBasis / g.remaining : g.priceEur;
+      g.buys += 1;
+    }
+    realized.sort((a, b) => b.sellDate.localeCompare(a.sellDate) || b.buyDate.localeCompare(a.buyDate));
+
+    const unrealized = totalValue - totalCost;
+    return {
+      openLots: dayLots,
+      rawLots: openLots,
+      realized,
+      positions,
+      unmatchedSells,
+      summary: {
+        totalValue,
+        totalCost,
+        unrealized,
+        unrealizedPct: totalCost > 0 ? (unrealized / totalCost) * 100 : 0,
+        taxFreeValue,
+        taxFreePct: totalValue > 0 ? (taxFreeValue / totalValue) * 100 : 0,
+        realizedPL: realized.reduce((acc, r) => acc + r.pl, 0),
+        brokerValues,
+      },
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Reports
+  // ---------------------------------------------------------------------------
+
+  function taxReport(realized, year) {
+    const rows = realized.filter((r) => year === 'ALL' || r.year === year);
+    const exempt = { proceeds: 0, cost: 0, pl: 0, count: 0 };
+    const taxable = { proceeds: 0, cost: 0, pl: 0, count: 0 };
+    const taxablePerYear = {};
+    for (const r of rows) {
+      const bucket = r.taxFree ? exempt : taxable;
+      bucket.proceeds += r.sellValue;
+      bucket.cost += r.buyValue;
+      bucket.pl += r.pl;
+      bucket.count += 1;
+      if (!r.taxFree) taxablePerYear[r.year] = (taxablePerYear[r.year] || 0) + r.pl;
+    }
+    return {
+      rows,
+      exempt,
+      taxable,
+      // Gains and losses from taxable sales offset each other within ONE year; a yearly
+      // loss is not deductible and does not carry over, so each year is floored at zero.
+      taxableBase: Object.values(taxablePerYear).reduce((acc, pl) => acc + Math.max(0, pl), 0),
+      totalPL: exempt.pl + taxable.pl,
+    };
+  }
+
+  function dividendReport(dividends, year, ratePct) {
+    const rate = Math.max(0, Number(ratePct) || 0) / 100;
+    const rows = dividends
+      .filter((d) => year === 'ALL' || String(d.date).startsWith(year))
+      .map((d) => {
+        const gross = Number(d.grossEur) || 0;
+        const tax = Number(d.taxEur) || 0;
+        const net = Number.isFinite(Number(d.netEur)) ? Number(d.netEur) : Math.max(0, gross - tax);
+        return { ...d, gross, tax, net, ratePct: gross > 0 ? (tax / gross) * 100 : 0, topup: Math.max(0, gross * rate - tax) };
+      })
+      .sort((a, b) => b.date.localeCompare(a.date));
+
+    const byMonth = {};
+    const byTicker = {};
+    const sum = { gross: 0, tax: 0, net: 0, topup: 0 };
+    for (const r of rows) {
+      sum.gross += r.gross;
+      sum.tax += r.tax;
+      sum.net += r.net;
+      sum.topup += r.topup;
+      const ym = r.date.slice(0, 7);
+      byMonth[ym] = (byMonth[ym] || 0) + r.net;
+      byTicker[r.ticker] = (byTicker[r.ticker] || 0) + r.net;
+    }
+    return { rows, sum, byMonth, byTicker, avgRatePct: sum.gross > 0 ? (sum.tax / sum.gross) * 100 : 0 };
+  }
+
+  // Cost basis of open positions at the end of each month (buys minus FIFO cost of sales).
+  function investedSeries(transactions, realized, today) {
+    if (!transactions.length) return [];
+    const deltas = {};
+    for (const tx of transactions) {
+      if (tx.type !== 'BUY') continue;
+      const ym = tx.date.slice(0, 7);
+      deltas[ym] = (deltas[ym] || 0) + tx.qty * tx.priceEur;
+    }
+    for (const r of realized) {
+      const ym = r.sellDate.slice(0, 7);
+      deltas[ym] = (deltas[ym] || 0) - r.buyValue;
+    }
+    const months = Object.keys(deltas).sort();
+    if (!months.length) return [];
+    const out = [];
+    let [y, m] = months[0].split('-').map(Number);
+    const end = today.slice(0, 7);
+    let running = 0;
+    for (let guard = 0; guard < 600; guard++) {
+      const ym = `${y}-${pad2(m)}`;
+      running += deltas[ym] || 0;
+      out.push({ month: ym, value: Math.max(0, running) });
+      if (ym >= end) break;
+      m += 1;
+      if (m > 12) { m = 1; y += 1; }
+    }
+    return out;
+  }
+
+  // Annualised money-weighted return. Bisection is slower than Newton but cannot diverge.
+  function xirr(flows) {
+    const clean = flows
+      .filter((f) => Number.isFinite(f.amount) && Math.abs(f.amount) > 1e-9 && f.date)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    if (clean.length < 2) return null;
+    if (!clean.some((f) => f.amount < 0) || !clean.some((f) => f.amount > 0)) return null;
+    const t0 = isoMs(clean[0].date);
+    const years = clean.map((f) => (isoMs(f.date) - t0) / (365 * DAY_MS));
+    const npv = (r) => clean.reduce((s, f, i) => s + f.amount / Math.pow(1 + r, years[i]), 0);
+    let lo = -0.9999;
+    let hi = 10;
+    let fLo = npv(lo);
+    const fHi = npv(hi);
+    if (!Number.isFinite(fLo) || !Number.isFinite(fHi) || fLo * fHi > 0) return null;
+    for (let i = 0; i < 200; i++) {
+      const mid = (lo + hi) / 2;
+      const fMid = npv(mid);
+      if (Math.abs(fMid) < 1e-7 || hi - lo < 1e-9) return mid;
+      if (fLo * fMid < 0) {
+        hi = mid;
+      } else {
+        lo = mid;
+        fLo = fMid;
+      }
+    }
+    return (lo + hi) / 2;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Time-weighted return (TWR) from daily price history
+  // ---------------------------------------------------------------------------
+
+  const BENCH_KEY = '__BENCH__';
+
+  /**
+   * Published Google Sheet (or any CSV) in wide format:
+   * Date | TICKER1 | TICKER2 | ... | __BENCH__   (prices in EUR)
+   */
+  function parseHistory(rows, fields) {
+    if (!fields || fields.length < 2) return null;
+    const dateCol = fields[0];
+    const tickers = fields.slice(1).map((f) => (f === BENCH_KEY ? BENCH_KEY : cleanTicker(f))).filter(Boolean);
+    const cols = fields.slice(1);
+    const points = [];
+    for (const row of rows) {
+      const dt = parseDateTime(row[dateCol]);
+      if (!dt) continue;
+      const vals = cols.map((c) => {
+        const v = parseNum(row[c]);
+        return v > 0 ? v : null;
+      });
+      points.push({ date: dt.date, vals });
+    }
+    points.sort((a, b) => a.date.localeCompare(b.date));
+    const dates = [];
+    const series = {};
+    tickers.forEach((tk) => { series[tk] = []; });
+    let lastDate = '';
+    for (const p of points) {
+      if (p.date === lastDate) continue;
+      lastDate = p.date;
+      dates.push(p.date);
+      tickers.forEach((tk, i) => series[tk].push(p.vals[i]));
+    }
+    if (!dates.length) return null;
+    return { dates, series };
+  }
+
+  /**
+   * Daily TWR of the securities portfolio. Buys are external inflows, sale proceeds
+   * outflows, net dividends count as return. On a day with trades the portfolio is first
+   * revalued at the trade prices (A), then flows are applied and it runs to the close (B):
+   *   r_d = (V_pre / V_{d-1}) * ((V_d + D_d) / (V_pre - S_d + B_d)) - 1
+   * Sub-period returns are chain-linked, so deposit timing does not affect the result.
+   * The last point is valued with the current prices so it matches the KPIs.
+   */
+  function twrSeries(transactions, dividends, history, prices, today) {
+    if (!history || !history.dates || !history.dates.length || !transactions.length) return null;
+    const all = sortTransactions(transactions).filter((t) => t.qty > 0 && t.priceEur >= 0);
+    // Price history from Google Finance is split-adjusted, so every trade is expressed in
+    // today's share units: quantity × (product of all LATER splits of that holding).
+    const splitList = all.filter((t) => t.type === 'SPLIT' && t.ratio > 0);
+    const laterFactor = (t) => splitList
+      .filter((s) => s.broker === t.broker && cleanTicker(s.ticker) === cleanTicker(t.ticker) && txTs(s) > txTs(t))
+      .reduce((f, s) => f * s.ratio, 1);
+    const txs = all.filter((t) => t.type === 'BUY' || t.type === 'SELL').map((t) => {
+      const f = splitList.length ? laterFactor(t) : 1;
+      return f === 1 ? t : { ...t, qty: t.qty * f, priceEur: t.priceEur / f };
+    });
+    if (!txs.length) return null;
+    const firstDate = txs[0].date;
+    let dates = history.dates.filter((d) => d >= firstDate && d <= today);
+    if (!dates.length || dates[0] > firstDate) dates = [firstDate, ...dates];
+    if (dates[dates.length - 1] < today) dates.push(today);
+
+    const idxOf = {};
+    history.dates.forEach((d, i) => { idxOf[d] = i; });
+    // Bucket an event onto the first evaluation date >= its own date.
+    const bucket = (date) => {
+      let lo = 0;
+      let hi = dates.length - 1;
+      if (date > dates[hi]) return hi;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (dates[mid] < date) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    };
+    const flowsAt = new Map();
+    for (const t of txs) {
+      const i = bucket(t.date);
+      if (!flowsAt.has(i)) flowsAt.set(i, []);
+      flowsAt.get(i).push(t);
+    }
+    const divAt = new Map();
+    for (const d of dividends) {
+      if (d.date < firstDate || d.date > today) continue;
+      const i = bucket(d.date);
+      divAt.set(i, (divAt.get(i) || 0) + (Number(d.netEur) || 0));
+    }
+
+    const qty = {};
+    const lastPx = {};
+    const tradePx = {};
+    const gapDays = {};
+    let lastPositive = 0;
+    const missing = new Set();
+    const bench = history.series[BENCH_KEY] || null;
+    let benchBase = null;
+    let prevValue = 0;
+    let index = 1;
+    let netInvested = 0;
+    let peak = 1;
+    let maxDrawdown = 0;
+    const points = [];
+
+    dates.forEach((date, i) => {
+      const hi = idxOf[date];
+      // Exact TWR around trades: first revalue what was held before the trades at the trade
+      // prices (sub-period A), then apply buys/sales and run to the close (sub-period B).
+      const dayTrades = flowsAt.get(i) || [];
+      const dayTradePx = {};
+      for (const t of dayTrades) {
+        const tk = cleanTicker(t.ticker);
+        if (dayTradePx[tk] === undefined) dayTradePx[tk] = t.priceEur;
+      }
+      let preValue = 0;
+      for (const [tk, q] of Object.entries(qty)) {
+        if (Math.abs(q) <= EPS) continue;
+        const px = dayTradePx[tk] !== undefined ? dayTradePx[tk] : lastPx[tk];
+        preValue += q * (px || 0);
+      }
+
+      let bought = 0;
+      let sold = 0;
+      for (const t of dayTrades) {
+        const tk = cleanTicker(t.ticker);
+        const amount = t.qty * t.priceEur;
+        qty[tk] = round((qty[tk] || 0) + (t.type === 'BUY' ? t.qty : -t.qty), 9);
+        if (t.type === 'BUY') bought += amount;
+        else sold += amount;
+        // A trade is a real market price that day; it is used when history has no price.
+        tradePx[tk] = t.priceEur;
+      }
+      const flow = bought - sold;
+      netInvested += flow;
+
+      let value = 0;
+      for (const [tk, q] of Object.entries(qty)) {
+        if (Math.abs(q) <= EPS) continue;
+        let px = null;
+        const isLast = i === dates.length - 1;
+        const current = storedPrice(prices, tk);
+        if (isLast && Number.isFinite(current)) px = current;
+        else if (hi !== undefined && history.series[tk] && history.series[tk][hi] > 0) px = history.series[tk][hi];
+        else if (tradePx[tk] !== undefined) px = tradePx[tk];
+        if (px !== null) lastPx[tk] = px;
+        if (!history.series[tk]) missing.add(tk);
+        else if (hi !== undefined && !(history.series[tk][hi] > 0)) gapDays[tk] = (gapDays[tk] || 0) + 1;
+        value += q * (lastPx[tk] || 0);
+      }
+      for (const k of Object.keys(tradePx)) delete tradePx[k];
+
+      const div = divAt.get(i) || 0;
+      const rA = prevValue > EPS ? preValue / prevValue : 1;
+      const baseB = preValue - sold + bought;
+      let rB;
+      if (baseB > EPS) rB = (value + div) / baseB;
+      else {
+        // Everything was sold: a later dividend counts against the last invested value.
+        const ref = preValue > EPS ? preValue : lastPositive;
+        rB = 1 + (div > 0 && ref > EPS ? div / ref : 0);
+      }
+      const r = rA * rB - 1;
+      index *= 1 + r;
+      peak = Math.max(peak, index);
+      maxDrawdown = Math.min(maxDrawdown, index / peak - 1);
+
+      let benchIndex = null;
+      if (bench) {
+        let bpx = hi !== undefined ? bench[hi] : null;
+        if (!(bpx > 0)) {
+          for (let k = (hi === undefined ? history.dates.length : hi) - 1; k >= 0; k--) {
+            if (bench[k] > 0 && history.dates[k] <= date) { bpx = bench[k]; break; }
+          }
+        }
+        if (bpx > 0) {
+          if (benchBase === null) benchBase = bpx;
+          benchIndex = bpx / benchBase;
+        }
+      }
+
+      points.push({ date, value, netInvested, flow, dividend: div, index, benchIndex });
+      prevValue = value;
+      if (value > EPS) lastPositive = value;
+    });
+    // A history column that is blank on more than 5 held days is treated as incomplete.
+    Object.entries(gapDays).forEach(([tk, n]) => { if (n > 5) missing.add(tk); });
+
+    return { points, maxDrawdown, missing: Array.from(missing) };
+  }
+
+  // Return between the last point BEFORE `fromIso` (or the first point) and the last point.
+  function periodReturn(points, fromIso, key = 'index') {
+    if (!points || points.length < 2) return null;
+    let base = null;
+    for (const p of points) {
+      if (p.date < fromIso) base = p;
+      else break;
+    }
+    if (!base) {
+      if (fromIso > points[0].date) return null;
+      base = { [key]: 1 };
+    }
+    const end = points[points.length - 1][key];
+    const start = base[key];
+    if (!(start > 0) || !(end > 0)) return null;
+    return end / start - 1;
+  }
+
+  function annualize(totalReturn, fromIso, toIso) {
+    const years = daysBetween(fromIso, toIso) / 365.25;
+    if (totalReturn === null || years < 1) return null;
+    return Math.pow(1 + totalReturn, 1 / years) - 1;
+  }
+
+  // Calendar-year TWR (portfolio and benchmark), partial first/last year included.
+  function yearlyReturns(points) {
+    if (!points || points.length < 2) return [];
+    const out = [];
+    const years = Array.from(new Set(points.map((p) => p.date.slice(0, 4))));
+    for (const y of years) {
+      const inYear = points.filter((p) => p.date.slice(0, 4) === y);
+      const before = points.filter((p) => p.date < `${y}-01-01`);
+      const start = before.length ? before[before.length - 1] : { index: 1, benchIndex: inYear[0].benchIndex };
+      const end = inYear[inYear.length - 1];
+      out.push({
+        year: y,
+        twr: start.index > 0 ? end.index / start.index - 1 : null,
+        bench: start.benchIndex > 0 && end.benchIndex > 0 ? end.benchIndex / start.benchIndex - 1 : null,
+        partial: !before.length || y === points[points.length - 1].date.slice(0, 4),
+      });
+    }
+    return out.reverse();
+  }
+
+  // Google Sheet that produces the wide history table. Dates are written as ISO text
+  // so the published CSV does not depend on the sheet's locale.
+  function historySheet(tickers, mappings, startIso, benchSymbol, meta) {
+    const [y, m, d] = startIso.split('-').map(Number);
+    const start = `DATE(${y},${m},${d})`;
+    const gf = (symbol) => `QUERY(GOOGLEFINANCE("${symbol}","close",${start}-10,TODAY()),"select * offset 1",0)`;
+    const look = (symbol) => `VLOOKUP(DATEVALUE($A$2:$A)+0.99,${gf(symbol)},2,TRUE)`;
+    const col = (symbol, currency, divider) => {
+      let expr = look(symbol);
+      if (divider === 100) expr = `${expr}/100`;
+      if (GOOGLE_CURRENCIES.includes(currency) && currency !== 'EUR') {
+        expr = `${expr}*${look(`CURRENCY:${currency === 'GBX' ? 'GBP' : currency}EUR`)}`;
+      }
+      return `=ARRAYFORMULA(IF($A$2:$A="","",IFERROR(ROUND(${expr},4),"")))`;
+    };
+    const header = ['Date', ...tickers, BENCH_KEY];
+    const dateFormula = `=ARRAYFORMULA(TEXT(WORKDAY(${start}-1,SEQUENCE(NETWORKDAYS(${start},TODAY()))),"yyyy-mm-dd"))`;
+    const bench = cleanMapping({ symbol: benchSymbol || 'ETR:VWCE', currency: 'EUR', divider: 1 });
+    const formulas = [
+      dateFormula,
+      ...tickers.map((tk) => {
+        const cfg = inferGoogleMapping(tk, mappings, meta);
+        return col(cfg.symbol, cfg.currency, cfg.divider);
+      }),
+      col(bench.symbol, benchSymbol && /^(NASDAQ|NYSE|NYSEARCA|INDEXSP|INDEXNASDAQ|INDEXDJX):/i.test(bench.symbol) ? 'USD' : 'EUR', 1),
+    ];
+    return [header.join('\t'), formulas.join('\t')].join('\n');
+  }
+
+  function cashFlows(transactions, dividends, terminalValue, today) {
+    const flows = transactions.map((tx) => ({
+      date: tx.date,
+      amount: (tx.type === 'BUY' ? -1 : 1) * tx.qty * tx.priceEur,
+    }));
+    for (const d of dividends) flows.push({ date: d.date, amount: Number(d.netEur) || 0 });
+    if (terminalValue > 0) flows.push({ date: today, amount: terminalValue });
+    return flows.sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Broker import parsers. They return data and never touch app state.
+  // ---------------------------------------------------------------------------
+
+  function findHeaderRow(rows, predicate) {
+    const limit = Math.min(40, rows.length);
+    for (let i = 0; i < limit; i++) {
+      const row = rows[i];
+      if (!Array.isArray(row)) continue;
+      const norm = row.map((c) => String(c === null || c === undefined ? '' : c).toLowerCase().trim());
+      if (predicate(norm)) return { index: i, headers: norm };
+    }
+    return null;
+  }
+
+  function findCol(headers, exact, partial = []) {
+    for (const c of exact) {
+      const idx = headers.indexOf(c);
+      if (idx !== -1) return idx;
+    }
+    for (const p of partial) {
+      const idx = headers.findIndex((h) => h.includes(p));
+      if (idx !== -1) return idx;
+    }
+    return -1;
+  }
+
+  const cell = (row, idx) => (idx === -1 ? '' : row[idx]);
+
+  const isOpenHeader = (h) =>
+    (h.includes('ticker') || h.includes('symbol')) && (h.includes('volume') || h.some((x) => x.includes('open price')));
+  const isClosedHeader = (h) =>
+    (h.includes('ticker') || h.includes('symbol')) && h.some((x) => x.includes('close time') || x.includes('close price'));
+  const isCashHeader = (h) => h.includes('type') && h.includes('amount') && h.some((x) => x.includes('time'));
+
+  // "Date to" from the report header block (the export's end date), used to tell which of
+  // two exports of the same account is newer.
+  function detectDateTo(sheets) {
+    for (const rows of sheets) {
+      for (let r = 0; r < Math.min(12, rows.length); r++) {
+        const row = rows[r] || [];
+        for (let i = 0; i < row.length; i++) {
+          if (!/date\s*to|do\s*d[aá]tumu/i.test(String(row[i] || ''))) continue;
+          const candidates = [row[i + 1], row[i + 2], (rows[r + 1] || [])[i]];
+          for (const v of candidates) {
+            const dt = parseDateTime(v);
+            if (dt) return dt.date;
+          }
+        }
+      }
+    }
+    return '';
+  }
+
+  /**
+   * XTB Excel export (Open Positions + Closed Positions + Cash Operations).
+   *
+   * How repeated imports stay exact:
+   *  - Every Closed Positions row is an immutable fact (one partial or full close of a
+   *    position): it becomes a BUY + SELL pair keyed by position ID + close time + volume.
+   *    XTB lists one position several times when it was sold in parts, so the position ID
+   *    alone is NOT unique.
+   *  - Open Positions is a snapshot of what is held right now. Its lots are marked
+   *    src 'xtb-open' and replaced as a whole on the next import of the same account.
+   *  Together, closed rows (accumulated) + the latest open snapshot = the full history.
+   *  - SEC fees from Cash Operations reduce the sale proceeds of their position.
+   */
+  function parseXtbWorkbook(wb, XLSX, opts = {}) {
+    const account = String(opts.account || 'XTB');
+    const names = wb.SheetNames || [];
+    const rowsOf = (name) => XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' });
+    const allRows = {};
+    const getRows = (name) => (allRows[name] = allRows[name] || rowsOf(name));
+
+    // Prefer sheets by name; otherwise look for a matching header in any sheet (CSV / older exports).
+    const locate = (namePart, predicate, exclude) => {
+      const named = names.find((n) => n.toLowerCase().includes(namePart));
+      const candidates = named ? [named] : names.filter((n) => !exclude.includes(n));
+      for (const n of candidates) {
+        const rows = getRows(n);
+        const header = findHeaderRow(rows, predicate);
+        if (header) return { name: n, rows, header };
+      }
+      return null;
+    };
+
+    const closed = locate('closed position', isClosedHeader, []);
+    const open = locate('open position', (h) => isOpenHeader(h) && !isClosedHeader(h), closed ? [closed.name] : []);
+    const cash = locate('cash operation', isCashHeader, []);
+
+    const out = {
+      broker: 'XTB',
+      account,
+      recognized: Boolean(open || closed || cash),
+      replaceOpenSnapshot: Boolean(open),
+      txs: [],
+      divs: [],
+      income: [],
+      meta: {},
+      prices: {},
+      openQty: open ? {} : null,
+      stats: { mode: open || closed ? 'xtbFull' : 'xtbCash', openLots: 0, closedTrades: 0, prices: 0, ignored: 0, fees: 0, fxMissing: 0 },
+      dateTo: opts.dateTo || detectDateTo(names.map(getRows)),
+    };
+
+    // Account currency → EUR. XTB values are in the account currency (file name starts with it);
+    // a non-EUR sub-account is converted at the ECB rate of each amount's own date.
+    const currency = String(opts.currency || 'EUR').toUpperCase();
+    const eurPerFn = typeof opts.eurPer === 'function' ? opts.eurPer : () => NaN;
+    const todayIso = localTodayIso();
+    out.currency = currency;
+    const acc = (v, date) => {
+      if (!Number.isFinite(v) || currency === 'EUR') return v;
+      const rate = eurPerFn(currency, date || todayIso);
+      if (!(rate > 0)) { out.stats.fxMissing++; return NaN; }
+      return v * rate;
+    };
+
+    // 1) Cash Operations first: dividends, withholding tax, interest, SEC fees (+ trades as a fallback).
+    const feesByPos = {};
+    if (cash) {
+      const h = cash.header.headers;
+      const c = {
+        type: findCol(h, ['type', 'typ']),
+        time: findCol(h, ['time', 'time (utc)', 'date'], ['time']),
+        ticker: findCol(h, ['ticker', 'symbol']),
+        comment: findCol(h, ['comment', 'komentár'], ['comment']),
+        amount: findCol(h, ['amount', 'suma'], ['amount']),
+        id: findCol(h, ['id']),
+        pos: findCol(h, ['position id', 'position'], ['position']),
+      };
+      const hasPositions = Boolean(open || closed);
+      const dividends = [];
+      const taxes = [];
+      const interest = [];
+      const interestTax = [];
+
+      for (let r = cash.header.index + 1; r < cash.rows.length; r++) {
+        const row = cash.rows[r];
+        if (!row || !row.length) continue;
+        const type = String(cell(row, c.type) || '').trim().toLowerCase();
+        if (!type || type === 'total') continue;
+        const dt = parseDateTime(cell(row, c.time));
+        const ticker = cleanTicker(cell(row, c.ticker));
+        const amount = acc(parseNum(cell(row, c.amount)), dt && dt.date);
+        const comment = String(cell(row, c.comment) || '');
+        const opId = String(cell(row, c.id) || '').trim();
+        const posId = String(cell(row, c.pos) || '').trim();
+        if (!dt || !Number.isFinite(amount)) continue;
+
+        if (type.includes('withholding tax')) {
+          if (ticker && Math.abs(amount) > 0) taxes.push({ date: dt.date, ticker, posId, tax: -amount });
+          continue;
+        }
+        if (type.includes('dividend') || type.includes('divident')) {
+          if (amount > 0 && ticker) dividends.push({ date: dt.date, ticker, posId, opId, gross: amount, tax: 0 });
+          continue;
+        }
+        if (type.includes('free funds interest tax')) {
+          interestTax.push({ date: dt.date, tax: -amount });
+          continue;
+        }
+        if (type.includes('interest')) {
+          interest.push({ date: dt.date, opId, gross: amount });
+          continue;
+        }
+        if (type.includes('sec fee') || type.includes('commission') || type.includes('transaction fee')) {
+          if (posId) feesByPos[posId] = (feesByPos[posId] || 0) - amount; // fee rows are negative
+          else out.stats.ignored++;
+          continue;
+        }
+        const isTrade = type.includes('stock purchase') || type.includes('stock sale') || type.includes('stock sell');
+        if (isTrade && !hasPositions && ticker) {
+          // Comment looks like "CLOSE BUY 9/170 @ 123.45": the first number is the traded volume.
+          const m = comment.match(/(?:OPEN|CLOSE)\s+(?:BUY|SELL)\s+([0-9.,]+)(?:\/[0-9.,]+)?\s*@\s*([0-9.,]+)/i);
+          const qty = m ? Math.abs(parseNum(m[1])) : NaN;
+          if (!(qty > EPS)) { out.stats.ignored++; continue; }
+          const total = Math.abs(amount);
+          const priceEur = total > 0 ? total / qty : Math.abs(parseNum(m[2]));
+          if (!(priceEur > 0)) { out.stats.ignored++; continue; }
+          const tType = type.includes('purchase') ? 'BUY' : 'SELL';
+          out.txs.push({
+            date: dt.date,
+            datetime: dt.datetime,
+            ts: dt.ts,
+            broker: 'XTB',
+            account,
+            src: 'xtb-cash',
+            type: tType,
+            ticker,
+            qty: round(qty, 6),
+            priceEur: round(priceEur, 4),
+            dedupKey: opId ? `XTB_CASH_${opId}` : `XTB_CASH_${tType}_${ticker}_${dt.ts}_${qty.toFixed(6)}_${priceEur.toFixed(4)}`,
+          });
+          continue;
+        }
+        if (!isTrade) out.stats.ignored++;
+      }
+
+      // Withholding tax → its dividend: by position ID + date + ticker, then date + ticker.
+      for (const wt of taxes) {
+        let target = wt.posId ? dividends.find((d) => d.posId === wt.posId && d.date === wt.date && d.ticker === wt.ticker) : null;
+        if (!target) {
+          target = dividends.find((d) => d.date === wt.date && d.ticker === wt.ticker && d.tax === 0)
+            || dividends.find((d) => d.date === wt.date && d.ticker === wt.ticker);
+        }
+        if (target) target.tax += wt.tax;
+      }
+      const seen = {};
+      for (const d of dividends) {
+        const tax = Math.min(d.gross, Math.max(0, round(d.tax, 4)));
+        const base = `XTB_DIV_${d.date}_${d.ticker}_${d.gross.toFixed(4)}_${tax.toFixed(4)}`;
+        seen[base] = (seen[base] || 0) + 1;
+        out.divs.push({
+          date: d.date,
+          broker: 'XTB',
+          ticker: d.ticker,
+          grossEur: round(d.gross, 4),
+          taxEur: tax,
+          netEur: Math.max(0, round(d.gross - tax, 4)),
+          // The operation ID is unique and stable across exports.
+          dedupKey: d.opId ? `XTB_DIV_${d.opId}` : (seen[base] > 1 ? `${base}_${seen[base]}` : base),
+        });
+      }
+      for (const it of interest) {
+        const tx = interestTax.find((x) => x.date === it.date && !x.used);
+        if (tx) tx.used = true;
+        const tax = tx ? Math.max(0, round(tx.tax, 4)) : 0;
+        out.income.push({
+          date: it.date,
+          broker: 'XTB',
+          kind: 'interest',
+          grossEur: round(it.gross, 4),
+          taxEur: tax,
+          netEur: round(it.gross - tax, 4),
+          dedupKey: it.opId ? `XTB_INT_${it.opId}` : `XTB_INT_${it.date}_${it.gross.toFixed(4)}`,
+        });
+      }
+    }
+
+    // 2) Open Positions (snapshot): detail rows have Type BUY/SELL, summary rows an empty Type.
+    if (open) {
+      const h = open.header.headers;
+      const c = {
+        ticker: findCol(h, ['ticker', 'symbol']),
+        type: findCol(h, ['type', 'typ']),
+        cat: findCol(h, ['category', 'kategória']),
+        vol: findCol(h, ['volume', 'qty', 'quantity']),
+        openTime: findCol(h, ['open time (utc)', 'open time'], ['open time']),
+        openPrice: findCol(h, ['open price'], ['open price']),
+        currPrice: findCol(h, ['current price', 'market price'], ['current price']),
+        // "Purchase value" is what was paid, "Value" / "Market value" what the lot is worth now.
+        purchaseVal: findCol(h, ['purchase value', 'open value'], ['purchase value']),
+        marketVal: findCol(h, ['market value', 'value', 'current value'], ['market value']),
+        profit: findCol(h, ['net profit', 'gross profit', 'profit', 'net p/l', 'gross p/l', 'p/l', 'profit/loss'], ['profit', 'p/l']),
+        openFx: findCol(h, ['open conversion rate', 'open rate'], ['open conversion']),
+        pos: findCol(h, ['position id', 'position', 'instrument/position', 'id'], ['position']),
+      };
+
+      for (let r = open.header.index + 1; r < open.rows.length; r++) {
+        const row = open.rows[r];
+        if (!row || !row.length) continue;
+        const ticker = cleanTicker(cell(row, c.ticker));
+        if (!ticker || ticker === 'TOTAL' || ticker === 'SUMMARY') continue;
+        const type = String(cell(row, c.type) || '').trim().toUpperCase();
+        const cat = String(cell(row, c.cat) || '').trim().toUpperCase();
+        if (!type) {
+          if (cat) out.meta[ticker] = { category: cat, fromOpen: true };
+          continue;
+        }
+        if (type !== 'BUY') { out.stats.ignored++; continue; } // CFD shorts are not securities
+
+        const qty = Math.abs(parseNum(cell(row, c.vol)));
+        if (qty > EPS) out.openQty[ticker] = round((out.openQty[ticker] || 0) + qty, 6);
+        const dt = parseDateTime(cell(row, c.openTime));
+        if (!(qty > EPS) || !dt) continue;
+
+        const openPrice = parseNum(cell(row, c.openPrice));
+        const openFx = parseNum(cell(row, c.openFx));
+        const purchaseEur = acc(parseNum(cell(row, c.purchaseVal)), dt.date);
+        const marketEur = acc(parseNum(cell(row, c.marketVal)));
+        const profitEur = acc(parseNum(cell(row, c.profit)));
+        const currPrice = currency === 'EUR' ? parseNum(cell(row, c.currPrice)) : NaN;
+
+        let totalEur = NaN;
+        if (purchaseEur > 0) totalEur = purchaseEur;
+        else if (Number.isFinite(marketEur) && Number.isFinite(profitEur) && marketEur - profitEur > 0) totalEur = marketEur - profitEur;
+        else if (openPrice > 0) totalEur = acc(qty * openPrice * (openFx > 0 ? openFx : 1), dt.date);
+        if (!(totalEur > 0)) continue;
+
+        const priceEur = totalEur / qty;
+        if (cat) out.meta[ticker] = { category: cat, fromOpen: true };
+        if (marketEur > 0) out.prices[ticker] = round(marketEur / qty, 4);
+        else if (purchaseEur > 0 && Number.isFinite(profitEur) && purchaseEur + profitEur > 0) out.prices[ticker] = round((purchaseEur + profitEur) / qty, 4);
+        else if (currPrice > 0) out.prices[ticker] = currPrice;
+
+        const posId = String(cell(row, c.pos) || '').trim();
+        out.txs.push({
+          date: dt.date,
+          datetime: dt.datetime,
+          ts: dt.ts,
+          broker: 'XTB',
+          account,
+          src: 'xtb-open',
+          posId,
+          type: 'BUY',
+          ticker,
+          qty: round(qty, 6),
+          priceEur: round(priceEur, 6),
+          dedupKey: `XTBO_${account}_${posId || ticker}_${dt.ts}_${qty.toFixed(6)}`,
+        });
+        out.stats.openLots++;
+      }
+      out.stats.prices = Object.keys(out.prices).length;
+    }
+
+    // 3) Closed Positions: every row is one (partial) close → BUY + SELL pair.
+    if (closed) {
+      const h = closed.header.headers;
+      const c = {
+        ticker: findCol(h, ['ticker', 'symbol']),
+        type: findCol(h, ['type', 'typ']),
+        cat: findCol(h, ['category', 'kategória']),
+        vol: findCol(h, ['volume', 'qty', 'quantity']),
+        openTime: findCol(h, ['open time (utc)', 'open time'], ['open time']),
+        closeTime: findCol(h, ['close time (utc)', 'close time'], ['close time']),
+        openPrice: findCol(h, ['open price'], ['open price']),
+        closePrice: findCol(h, ['close price'], ['close price']),
+        purchaseVal: findCol(h, ['purchase value', 'open value'], ['purchase value']),
+        saleVal: findCol(h, ['sale value', 'close value'], ['sale value']),
+        commission: findCol(h, ['commission'], ['commission']),
+        openFx: findCol(h, ['open conversion rate', 'open rate'], ['open conversion']),
+        closeFx: findCol(h, ['close conversion rate', 'close rate'], ['close conversion']),
+        pos: findCol(h, ['position id', 'position', 'id'], ['position']),
+      };
+
+      const rowsOut = [];
+      for (let r = closed.header.index + 1; r < closed.rows.length; r++) {
+        const row = closed.rows[r];
+        if (!row || !row.length) continue;
+        const ticker = cleanTicker(cell(row, c.ticker));
+        if (!ticker || ticker === 'TOTAL' || ticker === 'SUMMARY') continue;
+        const type = String(cell(row, c.type) || '').trim().toUpperCase();
+        if (type !== 'BUY') { out.stats.ignored++; continue; }
+
+        const qty = Math.abs(parseNum(cell(row, c.vol)));
+        const openDt = parseDateTime(cell(row, c.openTime));
+        const closeDt = parseDateTime(cell(row, c.closeTime));
+        if (!(qty > EPS) || !openDt || !closeDt) continue;
+
+        const openPrice = parseNum(cell(row, c.openPrice));
+        const closePrice = parseNum(cell(row, c.closePrice));
+        const openFx = parseNum(cell(row, c.openFx));
+        const closeFx = parseNum(cell(row, c.closeFx));
+        const purchaseVal = parseNum(cell(row, c.purchaseVal));
+        const saleVal = parseNum(cell(row, c.saleVal));
+        const commission = acc(Math.abs(parseNum(cell(row, c.commission))) || 0, closeDt.date) || 0;
+
+        const buyTotal = acc(purchaseVal > 0 ? purchaseVal : (Number.isFinite(openPrice) ? qty * openPrice * (openFx > 0 ? openFx : 1) : NaN), openDt.date);
+        const sellGross = acc(saleVal > 0 ? saleVal : (Number.isFinite(closePrice) ? qty * closePrice * (closeFx > 0 ? closeFx : 1) : NaN), closeDt.date);
+        if (!(buyTotal > 0) || !(sellGross >= 0)) continue;
+
+        const posId = String(cell(row, c.pos) || '').trim();
+        const cat = String(cell(row, c.cat) || '').trim().toUpperCase();
+        if (cat && !out.meta[ticker]) out.meta[ticker] = { category: cat, fromOpen: false };
+        rowsOut.push({ ticker, qty, openDt, closeDt, buyTotal, sellGross, commission, posId, r });
+      }
+
+      // Spread each position's SEC fees over its close rows by volume.
+      const volByPos = {};
+      rowsOut.forEach((x) => { if (x.posId) volByPos[x.posId] = (volByPos[x.posId] || 0) + x.qty; });
+
+      for (const x of rowsOut) {
+        const fee = x.posId && feesByPos[x.posId] ? (feesByPos[x.posId] * x.qty) / volByPos[x.posId] : 0;
+        if (fee) out.stats.fees += fee;
+        const sellTotal = Math.max(0, x.sellGross - x.commission - fee);
+        // Same open and close time: nudge the SELL by 1 ms so FIFO keeps the order.
+        const sellTs = x.closeDt.ts <= x.openDt.ts ? x.openDt.ts + 1 : x.closeDt.ts;
+        const key = `${x.posId || x.ticker}_${x.closeDt.ts}_${x.qty.toFixed(6)}`;
+        const common = { broker: 'XTB', account, src: 'xtb-closed', posId: x.posId, ticker: x.ticker, qty: round(x.qty, 6) };
+        out.txs.push({
+          ...common,
+          date: x.openDt.date,
+          datetime: x.openDt.datetime,
+          ts: x.openDt.ts,
+          type: 'BUY',
+          priceEur: round(x.buyTotal / x.qty, 6),
+          dedupKey: `XTBC_B_${key}`,
+        });
+        out.txs.push({
+          ...common,
+          date: x.closeDt.date,
+          datetime: x.closeDt.datetime,
+          ts: sellTs,
+          type: 'SELL',
+          priceEur: round(sellTotal / x.qty, 6),
+          feeEur: round(x.commission + fee, 4),
+          dedupKey: `XTBC_S_${key}`,
+        });
+        out.stats.closedTrades++;
+      }
+    }
+
+    return out;
+  }
+
+  /**
+   * Trading 212 history CSV, already split into objects by PapaParse.
+   * opts.eurPer(currency, isoDate) returns how many EUR one unit of that currency was
+   * worth that day (ECB reference rate). Needed for trades settled in the USD wallet.
+   */
+  function parseT212(rows, fields, opts = {}) {
+    const lower = fields.map((f) => String(f).toLowerCase().trim());
+    const isT212 = lower.includes('action') && (lower.includes('ticker') || lower.includes('no. of shares'));
+    if (!isT212) return null;
+    const eurPer = typeof opts.eurPer === 'function' ? opts.eurPer : () => NaN;
+
+    const col = (names) => fields.find((f) => names.includes(String(f).toLowerCase().trim()));
+    const c = {
+      action: col(['action']),
+      time: col(['time', 'time (utc)']),
+      ticker: col(['ticker']),
+      shares: col(['no. of shares']),
+      price: col(['price / share']),
+      priceCur: col(['currency (price / share)']),
+      isin: col(['isin']),
+      totalEur: col(['total (eur)']),
+      total: col(['total']),
+      totalCur: col(['currency (total)']),
+      fx: col(['exchange rate']),
+      wht: col(['withholding tax']),
+      whtCur: col(['currency (withholding tax)']),
+      id: col(['id']),
+    };
+
+    const out = {
+      broker: 'T212',
+      recognized: true,
+      replaceOpenSnapshot: false,
+      txs: [],
+      divs: [],
+      income: [],
+      meta: {},
+      prices: {},
+      openQty: null,
+      stats: { mode: 't212', ignored: 0, fxConverted: 0, fxMissing: 0, splits: 0 },
+    };
+
+    // Converts an amount to EUR; returns { eur, rate } (rate 1 for EUR) or null when no rate is known.
+    const toEur = (amount, currency, date) => {
+      const cur = String(currency || 'EUR').trim().toUpperCase() || 'EUR';
+      if (cur === 'EUR') return { eur: amount, rate: 1, cur };
+      const rate = eurPer(cur, date);
+      if (!(rate > 0)) return null;
+      return { eur: amount * rate, rate, cur };
+    };
+
+    const splits = {};
+    rows.forEach((row) => {
+      const action = String(row[c.action] || '').trim().toLowerCase();
+      const dt = parseDateTime(row[c.time]);
+      const ticker = cleanTicker(row[c.ticker]);
+      const rowId = c.id ? String(row[c.id] || '').trim() : '';
+      if (!dt) { out.stats.ignored++; return; }
+
+      if (action.startsWith('stock split')) {
+        const key = `${ticker}|${dt.ts}`;
+        splits[key] = splits[key] || { ticker, dt };
+        const qty = Math.abs(parseNum(row[c.shares]));
+        if (action.includes('close')) splits[key].closeQty = qty;
+        else { splits[key].openQty = qty; splits[key].openId = rowId; }
+        return;
+      }
+
+      if (action.includes('interest')) {
+        const amount = parseNum(row[c.total]);
+        const conv = Number.isFinite(amount) ? toEur(amount, row[c.totalCur], dt.date) : null;
+        if (!conv) { out.stats.fxMissing += Number.isFinite(amount) ? 1 : 0; out.stats.ignored++; return; }
+        out.income.push({
+          date: dt.date,
+          broker: 'T212',
+          kind: action.includes('lending') ? 'lending' : 'interest',
+          grossEur: round(conv.eur, 4),
+          taxEur: 0,
+          netEur: round(conv.eur, 4),
+          dedupKey: `T212_INT_${rowId || `${dt.ts}_${amount}`}`,
+        });
+        return;
+      }
+
+      const isTrade = /\b(buy|sell)\b/.test(action);
+      const isDividend = action.includes('dividend');
+      if (!ticker || !(isTrade || isDividend)) {
+        out.stats.ignored++;
+        return;
+      }
+
+      if (isTrade) {
+        const type = /\bbuy\b/.test(action) ? 'BUY' : 'SELL';
+        const qty = Math.abs(parseNum(row[c.shares]));
+        if (!(qty > EPS)) { out.stats.ignored++; return; }
+        const totalEurCol = c.totalEur ? Math.abs(parseNum(row[c.totalEur])) : NaN;
+        const total = c.total ? Math.abs(parseNum(row[c.total])) : NaN;
+        const totalCur = c.totalCur ? String(row[c.totalCur] || '').trim().toUpperCase() : 'EUR';
+
+        let totalEur = NaN;
+        let ccy = 'EUR';
+        let fxRate = 1;
+        if (totalEurCol > 0) totalEur = totalEurCol;
+        else if (total > 0) {
+          const conv = toEur(total, totalCur || 'EUR', dt.date);
+          if (!conv) { out.stats.fxMissing++; return; }
+          totalEur = conv.eur;
+          ccy = conv.cur;
+          fxRate = conv.rate;
+          if (ccy !== 'EUR') out.stats.fxConverted++;
+        } else {
+          // Very old exports without a Total column: price / exchange rate.
+          const rawPrice = Math.abs(parseNum(row[c.price]));
+          const fx = parseNum(row[c.fx]);
+          if (rawPrice > 0) totalEur = (fx > 0 ? rawPrice / fx : rawPrice) * qty;
+        }
+        if (!(totalEur > 0)) { out.stats.ignored++; return; }
+
+        const priceCur = c.priceCur ? String(row[c.priceCur] || '').trim().toUpperCase() : '';
+        const isin = c.isin ? String(row[c.isin] || '').trim().toUpperCase() : '';
+        if (priceCur || isin) out.meta[ticker] = { ...(out.meta[ticker] || {}), ...(priceCur ? { currency: priceCur } : {}), ...(isin ? { isin } : {}) };
+        const tx = {
+          date: dt.date,
+          datetime: dt.datetime,
+          ts: dt.ts,
+          broker: 'T212',
+          src: 't212',
+          type,
+          ticker,
+          qty: round(qty, 10),
+          priceEur: round(totalEur / qty, 6),
+          dedupKey: `T212_${rowId || `${type}_${ticker}_${dt.ts}_${qty.toFixed(6)}_${total}`}`,
+        };
+        if (ccy !== 'EUR') {
+          tx.ccy = ccy;
+          tx.amountCcy = round(total, 4);
+          tx.fxRate = fxRate;
+        }
+        out.txs.push(tx);
+        return;
+      }
+
+      // Dividend: Total is the net amount; withholding tax may be in another currency.
+      const netRaw = c.totalEur ? Math.abs(parseNum(row[c.totalEur])) : Math.abs(parseNum(row[c.total]));
+      if (!(netRaw > 0)) { out.stats.ignored++; return; }
+      const netConv = c.totalEur ? { eur: netRaw } : toEur(netRaw, row[c.totalCur], dt.date);
+      let wht = c.wht ? Math.abs(parseNum(row[c.wht])) : 0;
+      if (!Number.isFinite(wht)) wht = 0;
+      const whtConv = wht > 0 ? toEur(wht, row[c.whtCur], dt.date) : { eur: 0 };
+      if (!netConv || !whtConv) { out.stats.fxMissing++; return; }
+
+      out.divs.push({
+        date: dt.date,
+        broker: 'T212',
+        ticker,
+        grossEur: round(netConv.eur + whtConv.eur, 4),
+        taxEur: round(whtConv.eur, 4),
+        netEur: round(netConv.eur, 4),
+        dedupKey: `T212_DIV_${rowId || `${dt.date}_${ticker}_${netRaw.toFixed(4)}_${wht.toFixed(4)}`}`,
+      });
+    });
+
+    // Stock split: "close" N old shares + "open" M new shares at the same moment → ratio M/N.
+    for (const s of Object.values(splits)) {
+      if (!(s.closeQty > 0) || !(s.openQty > 0)) { out.stats.ignored++; continue; }
+      out.txs.push({
+        date: s.dt.date,
+        datetime: s.dt.datetime,
+        ts: s.dt.ts,
+        broker: 'T212',
+        src: 't212',
+        type: 'SPLIT',
+        ticker: s.ticker,
+        qty: round(s.openQty, 10),
+        ratio: s.openQty / s.closeQty,
+        priceEur: 0,
+        dedupKey: `T212_SPLIT_${s.openId || `${s.ticker}_${s.dt.ts}`}`,
+      });
+      out.stats.splits++;
+    }
+
+    return out;
+  }
+
+  // v2 data used other keys; XTB ones are dropped and re-imported (see app.js), others kept.
+  function migrateDedupKey(key) {
+    return typeof key === 'string' ? key : '';
+  }
+
+  // True for XTB rows created by the v2 app or earlier v3 builds (replaced on the next XTB import).
+  const isLegacyXtbKey = (key) => typeof key === 'string' && /^XTB_(OPEN|CL_BUY|CL_SELL|BUY|SELL)_/.test(key);
+
+  // ---------------------------------------------------------------------------
+  // Google Sheets bridge
+  // ---------------------------------------------------------------------------
+
+  const SUFFIX_MAP = {
+    '.DE': { ex: 'ETR', cur: 'EUR', div: 1 },
+    '.US': { ex: 'NASDAQ', cur: 'USD', div: 1 },
+    '.UK': { ex: 'LON', cur: 'GBX', div: 100 },
+    '.L': { ex: 'LON', cur: 'GBX', div: 100 },
+    '.FR': { ex: 'EPA', cur: 'EUR', div: 1 },
+    '.NL': { ex: 'AMS', cur: 'EUR', div: 1 },
+    '.IT': { ex: 'BIT', cur: 'EUR', div: 1 },
+    '.ES': { ex: 'BME', cur: 'EUR', div: 1 },
+    '.PL': { ex: 'WSE', cur: 'PLN', div: 1 },
+    '.CH': { ex: 'SWX', cur: 'CHF', div: 1 },
+    '.SW': { ex: 'SWX', cur: 'CHF', div: 1 },
+    '.CZ': { ex: 'PRG', cur: 'CZK', div: 1 },
+    '.DK': { ex: 'CPH', cur: 'DKK', div: 1 },
+  };
+  const LON_USD_ETFS = ['CSPX', 'VUAA', 'VWRA', 'EQQQ'];
+  // Popular UCITS ETFs that trade on Xetra in EUR (used only when a ticker has no suffix).
+  const XETRA_ETFS = ['EUNL', 'IS3N', 'EXSA', 'XDWD', 'IUSQ', 'EQQQ', 'VUAA', 'VFEM'];
+
+  const GOOGLE_CURRENCIES = ['EUR', 'USD', 'GBP', 'GBX', 'CHF', 'PLN', 'CZK', 'DKK', 'SEK', 'NOK'];
+
+  // Mappings can come from a restored backup, so keep them to symbol characters and known
+  // currencies: they end up in a sheet the user pastes into Google Sheets.
+  function cleanMapping(m) {
+    return {
+      symbol: String((m && m.symbol) || '').toUpperCase().replace(/[^A-Z0-9:._-]/g, ''),
+      currency: GOOGLE_CURRENCIES.includes(m && m.currency) ? m.currency : 'EUR',
+      divider: Number(m && m.divider) === 100 ? 100 : 1,
+    };
+  }
+
+  // `meta` may carry the instrument currency from the broker export (Trading 212 has it).
+  function inferGoogleMapping(ticker, saved, meta) {
+    if (saved && saved[ticker]) return cleanMapping(saved[ticker]);
+    const known = meta && meta[ticker] && meta[ticker].currency;
+    for (const [suf, cfg] of Object.entries(SUFFIX_MAP)) {
+      if (ticker.endsWith(suf)) {
+        const base = ticker.slice(0, -suf.length);
+        if (suf === '.UK' && LON_USD_ETFS.includes(base)) return { symbol: `LON:${base}`, currency: 'USD', divider: 1 };
+        return { symbol: `${cfg.ex}:${base}`, currency: cfg.cur, divider: cfg.div };
+      }
+    }
+    if (XETRA_ETFS.includes(ticker)) return { symbol: `ETR:${ticker}`, currency: 'EUR', divider: 1 };
+    // No exchange suffix: let Google pick the main listing; currency from the export if known.
+    if (known && GOOGLE_CURRENCIES.includes(known)) {
+      return { symbol: ticker, currency: known, divider: known === 'GBX' ? 100 : 1 };
+    }
+    return { symbol: ticker, currency: 'USD', divider: 1 };
+  }
+
+  function googleFormula(rowNum, currency, divider) {
+    const base = divider === 100 ? `(GOOGLEFINANCE(B${rowNum},"price")/100)` : `GOOGLEFINANCE(B${rowNum},"price")`;
+    if (!GOOGLE_CURRENCIES.includes(currency) || currency === 'EUR') return `=${base}`;
+    const fx = currency === 'GBX' ? 'GBP' : currency;
+    return `=${base}*GOOGLEFINANCE("CURRENCY:${fx}EUR")`;
+  }
+
+  root.FT = root.FT || {};
+  root.FT.engine = {
+    EPS,
+    round,
+    cleanTicker,
+    parseNum,
+    parseDateTime,
+    isoMs,
+    localTodayIso,
+    addDays,
+    daysBetween,
+    taxFreeFrom,
+    runFifo,
+    taxReport,
+    dividendReport,
+    investedSeries,
+    xirr,
+    cashFlows,
+    BENCH_KEY,
+    parseHistory,
+    twrSeries,
+    periodReturn,
+    annualize,
+    yearlyReturns,
+    historySheet,
+    parseXtbWorkbook,
+    parseT212,
+    migrateDedupKey,
+    isLegacyXtbKey,
+    inferGoogleMapping,
+    cleanMapping,
+    googleFormula,
+    GOOGLE_CURRENCIES,
+  };
+})(typeof window !== 'undefined' ? window : globalThis);

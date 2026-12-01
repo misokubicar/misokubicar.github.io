@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="sk">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FIFO Portfolio &amp; Dividend Tracker</title>
+  <meta name="description" content="FIFO tracker pre XTB a Trading 212: 1-ročný časový test, dane z predaja a dividendy. Beží v prehliadači, dáta sa nikam neodosielajú." />
+  <meta name="theme-color" content="#060608" />
+  <meta property="og:title" content="FIFO Portfolio & Dividend Tracker" />
+  <meta property="og:description" content="FIFO lots, the Slovak 1-year holding test and dividends for XTB and Trading 212 exports. Runs entirely in the browser." />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f0f13' stroke='%2310b981' stroke-width='3'/%3E%3Cpath d='M16 44h8V30h-8zM28 44h8V20h-8zM40 44h8V26h-8z' fill='%23f4f4f6'/%3E%3C/svg%3E" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="engine.js"></script>
+  <script defer src="demo.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="back-link" href="../">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+        <span data-i18n="nav.back">Portfólio</span>
+      </a>
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V12M10 20V6M16 20v-9M22 20H2"/></svg>
+        </div>
+        <div class="brand-text">
+          <h1>FIFO Portfolio &amp; Dividend Tracker</h1>
+          <p data-i18n="app.subtitle">XTB · Trading 212 · 1-ročný časový test</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="refreshBtn" data-action="refresh-prices" hidden>
+          <svg id="refreshIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>
+          <span data-i18n="action.refresh">Obnoviť ceny</span>
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm lang-btn" id="langBtn" data-action="lang">EN</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="wrap">
+    <section id="demoBanner" class="banner" hidden>
+      <span class="live-dot" aria-hidden="true"></span>
+      <p data-i18n="demo.banner"></p>
+      <button type="button" class="btn btn-secondary btn-sm" data-action="clear-demo" data-i18n="demo.clear"></button>
+    </section>
+
+    <!-- Empty state -->
+    <section id="emptyState" class="hero" data-dropzone hidden>
+      <span class="eyebrow"><span class="live-dot" aria-hidden="true"></span><span data-i18n="empty.kicker"></span></span>
+      <h2 data-i18n="empty.title"></h2>
+      <p class="hero-text" data-i18n="empty.text"></p>
+      <div class="hero-actions">
+        <button type="button" class="btn btn-primary" data-action="import">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg>
+          <span data-i18n="empty.import"></span>
+        </button>
+        <button type="button" class="btn btn-secondary" data-action="demo" data-i18n="empty.demo"></button>
+        <button type="button" class="btn btn-ghost" data-action="restore" data-i18n="empty.restore"></button>
+      </div>
+      <button type="button" class="link-btn" data-action="manual" data-i18n="empty.manual"></button>
+      <ol class="steps">
+        <li><span class="step-num">1</span><span data-i18n="empty.step1"></span></li>
+        <li><span class="step-num">2</span><span data-i18n="empty.step2"></span></li>
+        <li><span class="step-num">3</span><span data-i18n="empty.step3"></span></li>
+      </ol>
+    </section>
+
+    <div id="app" hidden>
+      <!-- KPIs -->
+      <section class="kpis" aria-label="KPI">
+        <article class="kpi">
+          <span class="kpi-label" data-i18n="kpi.value"></span>
+          <strong class="kpi-value" id="kpiValue"></strong>
+          <span class="kpi-sub" id="kpiValueSub"></span>
+        </article>
+        <article class="kpi">
+          <span class="kpi-label" data-i18n="kpi.cost"></span>
+          <strong class="kpi-value" id="kpiCost"></strong>
+          <span class="kpi-sub" data-i18n="kpi.costSub"></span>
+        </article>
+        <article class="kpi">
+          <span class="kpi-label" data-i18n="kpi.unrealized"></span>
+          <strong class="kpi-value" id="kpiUnrealized"></strong>
+          <span class="kpi-sub" id="kpiUnrealizedPct"></span>
+        </article>
+        <article class="kpi">
+          <span class="kpi-label" data-i18n="kpi.total"></span>
+          <strong class="kpi-value" id="kpiTotal"></strong>
+          <span class="kpi-sub" id="kpiTotalSub"></span>
+        </article>
+        <article class="kpi">
+          <span class="kpi-label" data-i18n="kpi.taxFree"></span>
+          <strong class="kpi-value" id="kpiTaxFree"></strong>
+          <span class="kpi-sub" id="kpiTaxFreeSub"></span>
+        </article>
+        <article class="kpi">
+          <span class="kpi-label" data-i18n="kpi.dividends"></span>
+          <strong class="kpi-value" id="kpiDividends"></strong>
+          <span class="kpi-sub" id="kpiDividendsSub"></span>
+        </article>
+      </section>
+
+      <!-- Tabs -->
+      <nav class="tabs" role="tablist" data-i18n-aria="aria.sections">
+        <button type="button" role="tab" class="tab" id="tab-overview" aria-controls="panel-overview" data-tab="overview" data-i18n="tab.overview"></button>
+        <button type="button" role="tab" class="tab" id="tab-performance" aria-controls="panel-performance" data-tab="performance" data-i18n="tab.performance"></button>
+        <button type="button" role="tab" class="tab" id="tab-lots" aria-controls="panel-lots" data-tab="lots" data-i18n="tab.lots"></button>
+        <button type="button" role="tab" class="tab" id="tab-tax" aria-controls="panel-tax" data-tab="tax" data-i18n="tab.tax"></button>
+        <button type="button" role="tab" class="tab" id="tab-dividends" aria-controls="panel-dividends" data-tab="dividends" data-i18n="tab.dividends"></button>
+        <button type="button" role="tab" class="tab" id="tab-data" aria-controls="panel-data" data-tab="data" data-i18n="tab.data"></button>
+        <button type="button" role="tab" class="tab" id="tab-prices" aria-controls="panel-prices" data-tab="prices" data-i18n="tab.prices"></button>
+      </nav>
+
+      <!-- Overview -->
+      <section class="panel" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
+        <div class="grid">
+          <article class="card span-7 fill">
+            <header class="card-head">
+              <div>
+                <h3 data-i18n="ov.allocation"></h3>
+                <p class="muted" data-i18n="ov.allocationSub"></p>
+              </div>
+            </header>
+            <div class="chart" id="allocWrap"><canvas id="chartAlloc"></canvas></div>
+          </article>
+
+          <div class="span-5 stack">
+            <article class="card">
+              <h3 class="mini-title" data-i18n="ov.brokers"></h3>
+              <div id="brokerSplit"></div>
+              <h3 class="mini-title spaced" data-i18n="ov.taxTest"></h3>
+              <div id="taxSplit"></div>
+            </article>
+            <article class="card">
+              <header class="card-head">
+                <div>
+                  <h3 data-i18n="ov.upcoming"></h3>
+                  <p class="muted" data-i18n="ov.upcomingSub"></p>
+                </div>
+              </header>
+              <ul class="upcoming" id="upcomingList"></ul>
+            </article>
+          </div>
+
+          <article class="card span-12">
+            <header class="card-head">
+              <div>
+                <h3 data-i18n="ov.invested"></h3>
+                <p class="muted" data-i18n="ov.investedSub"></p>
+              </div>
+            </header>
+            <div class="chart chart-md"><canvas id="chartInvested"></canvas></div>
+          </article>
+
+          <article class="card span-12 flush">
+            <header class="card-head pad">
+              <div>
+                <h3 data-i18n="ov.positions"></h3>
+                <p class="muted" data-i18n="ov.positionsSub"></p>
+              </div>
+              <span class="pill" id="posCount"></span>
+            </header>
+            <div class="table-wrap">
+              <table class="rt">
+                <thead>
+                  <tr>
+                    <th data-i18n="col.ticker"></th>
+                    <th data-i18n="col.broker"></th>
+                    <th class="num" data-i18n="col.qty"></th>
+                    <th class="num" data-i18n="col.avgCost"></th>
+                    <th class="num" data-i18n="col.price"></th>
+                    <th class="num" data-i18n="col.value"></th>
+                    <th class="num" data-i18n="col.pl"></th>
+                    <th class="num" data-i18n="col.weight"></th>
+                    <th class="num" data-i18n="col.exempt"></th>
+                  </tr>
+                </thead>
+                <tbody id="positionsBody"></tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Performance (TWR) -->
+      <section class="panel" id="panel-performance" role="tabpanel" aria-labelledby="tab-performance" hidden>
+        <article class="card" id="perfSetup">
+          <span class="step-tag">TWR</span>
+          <h2 data-i18n="perf.setupTitle"></h2>
+          <p class="muted" data-i18n="perf.setupText"></p>
+          <div class="btn-row">
+            <button type="button" class="btn btn-primary btn-sm" data-action="goto-prices" data-i18n="perf.setupBtn"></button>
+          </div>
+        </article>
+        <div id="perfContent" class="panel" hidden>
+          <div class="stat-row stat-row-6" id="perfStats"></div>
+          <div class="alert" id="perfMissing" role="status" hidden></div>
+          <article class="card">
+            <header class="card-head">
+              <div>
+                <h3 data-i18n="perf.chartTwr"></h3>
+                <p class="muted" data-i18n="perf.chartTwrSub"></p>
+              </div>
+            </header>
+            <div class="chart chart-lg"><canvas id="chartTwr"></canvas></div>
+          </article>
+          <div class="grid">
+            <article class="card span-7">
+              <header class="card-head">
+                <div>
+                  <h3 data-i18n="perf.chartValue"></h3>
+                  <p class="muted" data-i18n="perf.chartValueSub"></p>
+                </div>
+              </header>
+              <div class="chart chart-md"><canvas id="chartValue"></canvas></div>
+            </article>
+            <article class="card span-5 flush">
+              <header class="card-head pad">
+                <div>
+                  <h3 data-i18n="perf.years"></h3>
+                  <p class="muted" data-i18n="perf.yearsSub"></p>
+                </div>
+              </header>
+              <div class="table-wrap">
+                <table class="rt">
+                  <thead>
+                    <tr>
+                      <th data-i18n="perf.year"></th>
+                      <th class="num" data-i18n="perf.portfolio"></th>
+                      <th class="num" data-i18n="perf.benchmark"></th>
+                      <th class="num" data-i18n="perf.diff"></th>
+                    </tr>
+                  </thead>
+                  <tbody id="perfYearsBody"></tbody>
+                </table>
+              </div>
+            </article>
+          </div>
+          <p class="note"><span data-i18n="perf.method"></span> <span id="perfSource"></span></p>
+        </div>
+      </section>
+
+      <!-- Lots -->
+      <section class="panel" id="panel-lots" role="tabpanel" aria-labelledby="tab-lots" hidden>
+        <article class="card flush">
+          <header class="card-head pad wrap-head">
+            <div>
+              <h2 data-i18n="lots.title"></h2>
+              <p class="muted" data-i18n="lots.text"></p>
+            </div>
+            <div class="filters">
+              <input type="search" class="input" id="lotsSearch" data-input="lotsSearch" data-i18n-ph="lots.search" data-i18n-aria="lots.search" />
+              <select class="input" id="lotsBroker" data-input="lotsBroker" aria-label="Broker">
+                <option value="ALL" data-i18n="lots.allBrokers"></option>
+                <option value="XTB">XTB</option>
+                <option value="T212">Trading 212</option>
+              </select>
+            </div>
+          </header>
+          <div class="table-wrap">
+            <table class="rt">
+              <thead>
+                <tr>
+                  <th data-i18n="col.bought"></th>
+                  <th data-i18n="col.broker"></th>
+                  <th data-i18n="col.ticker"></th>
+                  <th class="num" data-i18n="col.qty"></th>
+                  <th class="num" data-i18n="col.costShare"></th>
+                  <th class="num" data-i18n="col.value"></th>
+                  <th class="num" data-i18n="col.pl"></th>
+                  <th data-i18n="col.held"></th>
+                  <th class="num" data-i18n="col.status"></th>
+                </tr>
+              </thead>
+              <tbody id="lotsBody"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- Sales & tax -->
+      <section class="panel" id="panel-tax" role="tabpanel" aria-labelledby="tab-tax" hidden>
+        <article class="card">
+          <header class="card-head wrap-head">
+            <div>
+              <h2 data-i18n="tax.title"></h2>
+              <p class="muted" data-i18n="tax.text"></p>
+            </div>
+            <div class="filters">
+              <label class="inline-label">
+                <span data-i18n="tax.year"></span>
+                <select class="input" id="taxYear" data-input="taxYear"></select>
+              </label>
+              <button type="button" class="btn btn-secondary btn-sm" data-action="export-tax" data-i18n="tax.export"></button>
+            </div>
+          </header>
+        </article>
+        <div class="alert" id="unmatchedWarn" role="status" hidden></div>
+        <div class="stat-row" id="taxStats"></div>
+        <p class="note" data-i18n="tax.note"></p>
+        <article class="card flush">
+          <div class="table-wrap">
+            <table class="rt">
+              <thead>
+                <tr>
+                  <th data-i18n="col.sold"></th>
+                  <th data-i18n="col.bought"></th>
+                  <th data-i18n="col.broker"></th>
+                  <th data-i18n="col.ticker"></th>
+                  <th class="num" data-i18n="col.qty"></th>
+                  <th class="num" data-i18n="col.cost"></th>
+                  <th class="num" data-i18n="col.proceeds"></th>
+                  <th class="num" data-i18n="col.pl"></th>
+                  <th class="num" data-i18n="col.held"></th>
+                  <th class="num" data-i18n="col.status"></th>
+                </tr>
+              </thead>
+              <tbody id="taxBody"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- Dividends -->
+      <section class="panel" id="panel-dividends" role="tabpanel" aria-labelledby="tab-dividends" hidden>
+        <article class="card">
+          <header class="card-head wrap-head">
+            <div>
+              <h2 data-i18n="div.title"></h2>
+              <p class="muted" data-i18n="div.text"></p>
+            </div>
+            <div class="filters">
+              <label class="inline-label">
+                <span data-i18n="div.year"></span>
+                <select class="input" id="divYear" data-input="divYear"></select>
+              </label>
+              <label class="inline-label">
+                <span data-i18n="div.rate"></span>
+                <input type="text" inputmode="decimal" class="input input-xs" id="divRate" data-change="div-rate" />
+              </label>
+              <button type="button" class="btn btn-secondary btn-sm" data-action="export-div" data-i18n="tax.export"></button>
+            </div>
+          </header>
+          <p class="help" data-i18n="div.rateHelp"></p>
+        </article>
+        <div class="stat-row" id="divStats"></div>
+        <div class="grid">
+          <article class="card span-7">
+            <h3 class="mini-title" data-i18n="div.monthly"></h3>
+            <div class="chart chart-md"><canvas id="chartDivMonthly"></canvas></div>
+          </article>
+          <article class="card span-5">
+            <h3 class="mini-title" data-i18n="div.byTicker"></h3>
+            <div class="chart chart-md" id="divTickerWrap"><canvas id="chartDivTicker"></canvas></div>
+          </article>
+        </div>
+        <article class="card">
+          <header class="card-head wrap-head">
+            <div>
+              <h3 data-i18n="div.add"></h3>
+              <p class="muted" data-i18n="div.addText"></p>
+            </div>
+            <div class="segmented" role="group">
+              <button type="button" class="seg" data-action="div-mode" data-mode="EUR" data-i18n="div.modeEur"></button>
+              <button type="button" class="seg" data-action="div-mode" data-mode="PCT" data-i18n="div.modePct"></button>
+            </div>
+          </header>
+          <form id="divForm" class="form-grid cols-6" novalidate>
+            <label class="field"><span data-i18n="div.date"></span><input class="input" type="date" id="divDate" required /></label>
+            <label class="field"><span data-i18n="col.broker"></span>
+              <select class="input" id="divBroker"><option value="XTB">XTB</option><option value="T212">Trading 212</option></select>
+            </label>
+            <label class="field"><span data-i18n="data.ticker"></span><input class="input upper" type="text" id="divTicker" placeholder="AAPL.US" autocomplete="off" required /></label>
+            <label class="field"><span data-i18n="div.grossField"></span><input class="input" type="text" inputmode="decimal" id="divGross" placeholder="25.00" required /></label>
+            <label class="field"><span id="divTaxLabel" data-i18n="div.taxEur"></span><input class="input" type="text" inputmode="decimal" id="divTax" value="0" /></label>
+            <div class="field field-submit"><button type="submit" class="btn btn-primary" id="divSubmit"></button></div>
+          </form>
+        </article>
+        <article class="card flush">
+          <div class="table-wrap">
+            <table class="rt">
+              <thead>
+                <tr>
+                  <th data-i18n="col.date"></th>
+                  <th data-i18n="col.broker"></th>
+                  <th data-i18n="col.ticker"></th>
+                  <th class="num" data-i18n="col.gross"></th>
+                  <th class="num" data-i18n="col.withheld"></th>
+                  <th class="num" data-i18n="col.rate"></th>
+                  <th class="num" data-i18n="col.net"></th>
+                  <th class="num" data-i18n="col.topup"></th>
+                  <th class="num" data-i18n="col.action"></th>
+                </tr>
+              </thead>
+              <tbody id="divBody"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- Import & trades -->
+      <section class="panel" id="panel-data" role="tabpanel" aria-labelledby="tab-data" hidden>
+        <div class="grid">
+          <article class="card span-7">
+            <h2 data-i18n="data.importTitle"></h2>
+            <p class="muted" data-i18n="data.importText"></p>
+            <button type="button" class="dropzone" data-action="import" data-dropzone>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg>
+              <strong data-i18n="data.drop"></strong>
+              <span data-i18n="data.dropSub"></span>
+            </button>
+            <div id="importResult" class="import-result" hidden></div>
+            <div class="manage">
+              <h3 class="mini-title" data-i18n="data.manage"></h3>
+              <div class="btn-row">
+                <button type="button" class="btn btn-secondary btn-sm" data-action="backup" data-i18n="data.backup"></button>
+                <button type="button" class="btn btn-secondary btn-sm" data-action="restore" data-i18n="data.restore"></button>
+                <button type="button" class="btn btn-danger btn-sm" data-action="delete-broker" data-broker="XTB" id="delXtb"></button>
+                <button type="button" class="btn btn-danger btn-sm" data-action="delete-broker" data-broker="T212" id="delT212"></button>
+                <button type="button" class="btn btn-danger btn-sm" data-action="reset" data-i18n="data.reset"></button>
+              </div>
+            </div>
+          </article>
+
+          <article class="card span-5">
+            <h2 data-i18n="data.manualTitle"></h2>
+            <p class="muted" data-i18n="data.manualText"></p>
+            <form id="txForm" class="form-grid cols-2" novalidate>
+              <label class="field"><span data-i18n="data.date"></span><input class="input" type="date" id="txDate" required /></label>
+              <label class="field"><span data-i18n="col.broker"></span>
+                <select class="input" id="txBroker"><option value="XTB">XTB</option><option value="T212">Trading 212</option></select>
+              </label>
+              <label class="field"><span data-i18n="data.type"></span>
+                <select class="input" id="txType"><option value="BUY" data-i18n="data.buy"></option><option value="SELL" data-i18n="data.sell"></option></select>
+              </label>
+              <label class="field"><span data-i18n="data.ticker"></span><input class="input upper" type="text" id="txTicker" placeholder="VWCE.DE" autocomplete="off" required /></label>
+              <label class="field"><span data-i18n="data.qty"></span><input class="input" type="text" inputmode="decimal" id="txQty" placeholder="5" required /></label>
+              <label class="field"><span data-i18n="data.price"></span><input class="input" type="text" inputmode="decimal" id="txPrice" placeholder="121.30" required /></label>
+              <div class="field span-all"><button type="submit" class="btn btn-primary btn-block" data-i18n="data.add"></button></div>
+            </form>
+          </article>
+
+          <article class="card span-12 flush">
+            <header class="card-head pad wrap-head">
+              <div>
+                <h3 data-i18n="data.allTx"></h3>
+                <p class="muted" id="txCount"></p>
+              </div>
+              <input type="search" class="input filter-wide" id="txSearch" data-input="txSearch" data-i18n-ph="data.filter" data-i18n-aria="data.filter" />
+            </header>
+            <div class="table-wrap scroll-y">
+              <table class="rt">
+                <thead>
+                  <tr>
+                    <th data-i18n="col.date"></th>
+                    <th data-i18n="col.broker"></th>
+                    <th data-i18n="col.type"></th>
+                    <th data-i18n="col.ticker"></th>
+                    <th class="num" data-i18n="col.qty"></th>
+                    <th class="num" data-i18n="col.priceShare"></th>
+                    <th class="num" data-i18n="col.amount"></th>
+                    <th class="num" data-i18n="col.action"></th>
+                  </tr>
+                </thead>
+                <tbody id="txBody"></tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Prices -->
+      <section class="panel" id="panel-prices" role="tabpanel" aria-labelledby="tab-prices" hidden>
+        <article class="card">
+          <h2 data-i18n="prices.title"></h2>
+          <p class="muted" data-i18n="prices.text"></p>
+        </article>
+        <article class="card">
+          <header class="card-head wrap-head">
+            <div>
+              <span class="step-tag">1</span>
+              <h3 data-i18n="prices.step1"></h3>
+              <p class="muted" data-i18n="prices.step1Text"></p>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" data-action="copy-gsheet" data-i18n="prices.copy"></button>
+          </header>
+          <div class="table-wrap bordered">
+            <table class="rt compact">
+              <thead>
+                <tr>
+                  <th data-i18n="col.ticker"></th>
+                  <th data-i18n="prices.colSymbol"></th>
+                  <th data-i18n="prices.colCurrency"></th>
+                  <th data-i18n="prices.colDivider"></th>
+                  <th data-i18n="prices.colFormula"></th>
+                </tr>
+              </thead>
+              <tbody id="gmapBody"></tbody>
+            </table>
+          </div>
+        </article>
+        <article class="card">
+          <span class="step-tag">2</span>
+          <h3 data-i18n="prices.step2"></h3>
+          <ol class="howto">
+            <li data-i18n="prices.step2a"></li>
+            <li data-i18n="prices.step2b"></li>
+            <li data-i18n="prices.step2c"></li>
+          </ol>
+          <div class="url-row">
+            <input type="url" class="input" id="gsheetUrl" placeholder="https://docs.google.com/spreadsheets/d/e/…/pub?output=csv" aria-label="Google Sheets CSV URL" />
+            <button type="button" class="btn btn-primary" data-action="load-gsheet" data-i18n="prices.load"></button>
+          </div>
+          <p class="status-line" id="gsheetStatus"></p>
+        </article>
+        <article class="card" id="historyCard">
+          <header class="card-head wrap-head">
+            <div>
+              <span class="step-tag">3</span>
+              <h3 data-i18n="hist.title"></h3>
+              <p class="muted" data-i18n="hist.text"></p>
+            </div>
+            <div class="filters">
+              <label class="inline-label">
+                <span data-i18n="hist.bench"></span>
+                <input type="text" class="input input-sm mono upper" id="benchSymbol" data-change="bench" autocomplete="off" />
+              </label>
+              <button type="button" class="btn btn-primary btn-sm" data-action="copy-history" data-i18n="hist.copy"></button>
+            </div>
+          </header>
+          <ol class="howto">
+            <li data-i18n="hist.step1"></li>
+            <li data-i18n="hist.step2"></li>
+            <li data-i18n="hist.step3"></li>
+          </ol>
+          <div class="url-row">
+            <input type="url" class="input" id="historyUrl" placeholder="https://docs.google.com/spreadsheets/d/e/…/pub?gid=…&amp;output=csv" data-i18n-aria="hist.title" />
+            <button type="button" class="btn btn-primary" data-action="load-history" data-i18n="hist.load"></button>
+          </div>
+          <p class="status-line" id="historyStatus"></p>
+          <p class="help" data-i18n="hist.privacy"></p>
+        </article>
+      </section>
+    </div>
+  </main>
+
+  <footer class="wrap footer">
+    <p data-i18n="foot.disclaimer"></p>
+    <p class="footer-meta">
+      <span data-i18n="foot.privacy"></span>
+      <span aria-hidden="true">·</span>
+      <a href="https://github.com/misokubicar/misokubicar.github.io/tree/main/fifo-tracker" target="_blank" rel="noopener noreferrer" data-i18n="foot.source"></a>
+      <span aria-hidden="true">·</span>
+      <a href="../" data-i18n="foot.by"></a>
+    </p>
+  </footer>
+
+  <input type="file" id="fileInput" accept=".csv,.xlsx,.xls" multiple hidden />
+  <input type="file" id="restoreInput" accept=".json,application/json" hidden />
+
+  <dialog id="confirmDialog" class="dialog">
+    <form method="dialog">
+      <h3 data-i18n="confirm.title"></h3>
+      <p id="confirmText"></p>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="btn btn-secondary" data-i18n="confirm.cancel"></button>
+        <button type="submit" value="ok" class="btn btn-danger-solid" data-i18n="confirm.ok"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+</body>
+</html>
