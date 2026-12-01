@@ -56,6 +56,7 @@
     tab: 'overview',
     lang: 'sk',
     lotsSearch: '',
+    expanded: new Set(),
     lotsBroker: 'ALL',
     taxYear: 'ALL',
     divYear: 'ALL',
@@ -138,6 +139,9 @@
   const fmtMonth = (ym) => `${formatter('month').format(new Date(E.isoMs(`${ym}-01`))).replace('.', '')} ${ym.slice(2, 4)}`;
   const plClass = (v) => (v > 0.004 ? 'gain' : v < -0.004 ? 'loss' : 'flat');
   // Plain number for editable inputs, with the decimal separator people type in that language.
+  // Slovak plural forms: 1 → .one, 2–4 → .few, else the base key (English falls back the same way).
+  const pluralKey = (base, n) => (n === 1 && I18N.t(ui.lang, `${base}.one`) !== `${base}.one` ? `${base}.one`
+    : n >= 2 && n <= 4 ? `${base}.few` : base);
   const localNum = (v) => (ui.lang === 'sk' ? String(v).replace('.', ',') : String(v));
 
   // ---------------------------------------------------------------------------
@@ -729,7 +733,11 @@
       },
     });
 
-    // Positions table
+    renderPositionsTable();
+  }
+
+  function renderPositionsTable() {
+    const { positions, summary } = calc;
     $('#posCount').textContent = `${positions.length} · ${fmtEur(summary.totalValue)}`;
     const L = (k) => esc(t(k));
     $('#positionsBody').innerHTML = positions.length
@@ -738,9 +746,15 @@
           const srcLabel = t(`price.src.${p.priceSrc}`);
           const srcDate = p.priceAt ? ` · ${fmtDate(p.priceAt)}` : '';
           const exemptCls = p.taxFreePct >= 99.95 ? 'good' : p.taxFreePct > 0 ? 'warn' : 'muted';
+          const lots = calc.openLots.filter((l) => l.ticker === p.ticker).sort((a, b) => a.date.localeCompare(b.date) || a.broker.localeCompare(b.broker));
+          const open = ui.expanded.has(p.ticker);
           return `
-            <tr>
-              <td class="cell-head" data-label="${L('col.ticker')}"><span class="ticker">${esc(p.ticker)}</span>${categoryBadge(p.ticker)}</td>
+            <tr class="pos-row${open ? ' open' : ''}" data-action="toggle-pos" data-ticker="${esc(p.ticker)}" aria-expanded="${open}">
+              <td class="cell-head" data-label="${L('col.ticker')}">
+                <span class="chev" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
+                <span class="ticker">${esc(p.ticker)}</span>${categoryBadge(p.ticker)}
+                <span class="sub pos-meta">${esc(t(pluralKey('pos.lots', lots.length), { n: lots.length, date: fmtDate(lots[0] ? lots[0].date : '') }))}</span>
+              </td>
               <td data-label="${L('col.broker')}"><span class="badges">${p.brokers.map(brokerBadge).join('')}</span></td>
               <td class="num" data-label="${L('col.qty')}">${esc(fmtQty(p.qty))}</td>
               <td class="num" data-label="${L('col.avgCost')}">${esc(fmtEur(p.avgCost))}</td>
@@ -753,10 +767,37 @@
               ${plCell(t('col.pl'), p.unrealized, p.unrealizedPct)}
               <td class="num" data-label="${L('col.weight')}">${esc(fmtPct(p.weightPct))}</td>
               <td class="num" data-label="${L('col.exempt')}"><span class="${exemptCls} strong">${esc(fmtPct(p.taxFreePct))}</span></td>
-            </tr>`;
+            </tr>${open ? lotDetailRow(lots) : ''}`;
         })
         .join('')
       : emptyRow(9, 'lots.empty');
+    const allOpen = positions.length > 0 && positions.every((p) => ui.expanded.has(p.ticker));
+    $('#expandAll').textContent = t(allOpen ? 'pos.collapseAll' : 'pos.expandAll');
+  }
+
+  // Every purchase (same-day buys at one broker form one lot) of one position.
+  function lotDetailRow(lots) {
+    const L = (k) => esc(t(k));
+    const rows = lots.map((l) => {
+      const progress = Math.min(100, Math.round((l.daysHeld / 366) * 100));
+      return `
+        <div class="lot">
+          <div class="lot-date"><strong>${esc(fmtDate(l.date))}</strong>${brokerBadge(l.broker)}${l.buys > 1 ? `<span class="sub">${esc(t(pluralKey('pos.buys', l.buys), { n: l.buys }))}</span>` : ''}</div>
+          <div class="lot-cell" data-label="${L('col.qty')}">${esc(fmtQty(l.remaining))} ${esc(t('sh'))}</div>
+          <div class="lot-cell" data-label="${L('col.costShare')}">${esc(fmtEur(l.priceEur))}</div>
+          <div class="lot-cell" data-label="${L('pos.invested')}">${esc(fmtEur(l.costBasis))}</div>
+          <div class="lot-cell strong" data-label="${L('col.value')}">${esc(fmtEur(l.marketValue))}</div>
+          <div class="lot-cell" data-label="${L('col.pl')}"><span class="${plClass(l.unrealized)} strong">${esc(fmtSignedEur(l.unrealized))}</span> <span class="${plClass(l.unrealized)} small">${esc(fmtPct(l.unrealizedPct, true))}</span></div>
+          <div class="lot-cell lot-held" data-label="${L('col.held')}">
+            <span>${esc(t('days', { n: l.daysHeld }))}</span>
+            <div class="progress ${l.isFree ? 'done' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><span style="width:${progress}%"></span></div>
+          </div>
+          <div class="lot-cell lot-status">${l.isFree ? statusFree(l.taxFreeFrom) : statusWaiting(l.daysLeft, l.taxFreeFrom)}</div>
+        </div>`;
+    }).join('');
+    return `<tr class="lot-detail"><td colspan="9"><div class="lots-grid"><div class="lot lot-head" aria-hidden="true">
+      <div>${L('col.bought')}</div><div>${L('col.qty')}</div><div>${L('col.costShare')}</div><div>${L('pos.invested')}</div><div>${L('col.value')}</div><div>${L('col.pl')}</div><div>${L('col.held')}</div><div>${L('col.status')}</div>
+      </div>${rows}</div></td></tr>`;
   }
 
   function splitBar(parts, total) {
@@ -1854,6 +1895,19 @@
       applyStaticI18n();
       refresh();
       if (lastImportResults) renderImportResults(lastImportResults);
+    },
+    'toggle-pos': (el, e) => {
+      if (e.target.closest('input, button, a')) return;
+      const tk = el.dataset.ticker;
+      if (ui.expanded.has(tk)) ui.expanded.delete(tk);
+      else ui.expanded.add(tk);
+      renderPositionsTable();
+    },
+    'expand-all': () => {
+      const tickers = calc.positions.map((p) => p.ticker);
+      const allOpen = tickers.every((tk) => ui.expanded.has(tk));
+      ui.expanded = allOpen ? new Set() : new Set(tickers);
+      renderPositionsTable();
     },
     'refresh-prices': refreshAll,
     'load-history': saveHistoryUrl,
