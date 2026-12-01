@@ -14,13 +14,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=5" />
 
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-  <script defer src="i18n.js"></script>
-  <script defer src="engine.js"></script>
-  <script defer src="demo.js"></script>
-  <script defer src="app.js"></script>
+  <script defer src="i18n.js?v=5"></script>
+  <script defer src="engine.js?v=5"></script>
+  <script defer src="demo.js?v=5"></script>
+  <script defer src="app.js?v=5"></script>
 </head>
 <body>
   <header class="topbar">
@@ -141,6 +141,12 @@
               <div id="brokerSplit"></div>
               <h3 class="mini-title spaced" data-i18n="ov.taxTest"></h3>
               <div id="taxSplit"></div>
+              <h3 class="mini-title spaced" data-i18n="ov.currency"></h3>
+              <div id="curSplit"></div>
+              <h3 class="mini-title spaced" data-i18n="ov.country"></h3>
+              <div id="countrySplit"></div>
+              <h3 class="mini-title spaced" data-i18n="ov.sector"></h3>
+              <div id="sectorSplit"></div>
             </article>
             <article class="card">
               <header class="card-head">
@@ -252,6 +258,35 @@
           </div>
           <p class="note"><span data-i18n="perf.method"></span> <span id="perfSource"></span></p>
         </div>
+        <article class="card flush">
+          <header class="card-head pad wrap-head">
+            <div>
+              <h3 data-i18n="tick.title"></h3>
+              <p class="muted" data-i18n="tick.sub"></p>
+            </div>
+            <div class="segmented" role="group">
+              <button type="button" class="seg" data-action="tick-filter" data-f="ALL" data-i18n="tick.all"></button>
+              <button type="button" class="seg" data-action="tick-filter" data-f="OPEN" data-i18n="tick.open"></button>
+              <button type="button" class="seg" data-action="tick-filter" data-f="CLOSED" data-i18n="tick.closed"></button>
+            </div>
+          </header>
+          <div class="table-wrap">
+            <table class="rt">
+              <thead>
+                <tr>
+                  <th data-i18n="col.ticker"></th>
+                  <th class="num" data-i18n="tick.bought"></th>
+                  <th class="num" data-i18n="tick.realized"></th>
+                  <th class="num" data-i18n="tick.unrealized"></th>
+                  <th class="num" data-i18n="tick.dividends"></th>
+                  <th class="num" data-i18n="tick.total"></th>
+                  <th class="num" data-i18n="tick.pct"></th>
+                </tr>
+              </thead>
+              <tbody id="tickBody"></tbody>
+            </table>
+          </div>
+        </article>
       </section>
 
       <!-- Lots -->
@@ -312,6 +347,45 @@
         <div class="alert" id="unmatchedWarn" role="status" hidden></div>
         <div class="stat-row" id="taxStats"></div>
         <p class="note" data-i18n="tax.note"></p>
+        <article class="card" id="filingCard">
+          <header class="card-head wrap-head">
+            <div>
+              <h3 id="filingTitle"></h3>
+              <p class="muted" data-i18n="file.sub"></p>
+            </div>
+            <div class="filters">
+              <label class="inline-label">
+                <span data-i18n="file.year"></span>
+                <select class="input" id="filingYear" data-input="filingYear"></select>
+              </label>
+              <label class="inline-label">
+                <span data-i18n="file.healthRate"></span>
+                <input type="text" inputmode="decimal" class="input input-xs" id="healthRate" data-change="health-rate" />
+              </label>
+              <button type="button" class="btn btn-secondary btn-sm" data-action="print-filing" data-i18n="file.print"></button>
+              <button type="button" class="btn btn-secondary btn-sm" data-action="export-filing" data-i18n="tax.export"></button>
+            </div>
+          </header>
+          <div id="filingBody"></div>
+        </article>
+        <div class="grid">
+          <article class="card span-7" id="simCard">
+            <h3 data-i18n="sim.title"></h3>
+            <p class="muted" data-i18n="sim.sub"></p>
+            <div class="form-grid sim-form">
+              <label class="field"><span data-i18n="sim.position"></span><select class="input" id="simPos" data-input="simPos"></select></label>
+              <label class="field"><span data-i18n="data.qty"></span><input class="input" type="text" inputmode="decimal" id="simQty" data-input="simQty" /></label>
+              <label class="field"><span data-i18n="sim.price"></span><input class="input" type="text" inputmode="decimal" id="simPrice" data-input="simPrice" /></label>
+              <div class="field"><span>&nbsp;</span><button type="button" class="btn btn-secondary" data-action="sim-all" data-i18n="sim.all"></button></div>
+            </div>
+            <div id="simResult"></div>
+          </article>
+          <article class="card span-5" id="tipsCard">
+            <h3 data-i18n="tips.title"></h3>
+            <p class="muted" data-i18n="tips.sub"></p>
+            <div id="tipsBody"></div>
+          </article>
+        </div>
         <article class="card flush">
           <div class="table-wrap">
             <table class="rt">
@@ -368,6 +442,19 @@
             <div class="chart chart-md" id="divTickerWrap"><canvas id="chartDivTicker"></canvas></div>
           </article>
         </div>
+        <article class="card" id="fcCard">
+          <header class="card-head wrap-head">
+            <div>
+              <h3 data-i18n="fc.title"></h3>
+              <p class="muted" data-i18n="fc.sub"></p>
+            </div>
+            <span class="pill" id="fcTotal"></span>
+          </header>
+          <div class="grid">
+            <div class="span-7"><div class="chart chart-md"><canvas id="chartForecast"></canvas></div></div>
+            <div class="span-5"><ul class="fc-list" id="fcList"></ul></div>
+          </div>
+        </article>
         <article class="card">
           <header class="card-head wrap-head">
             <div>
@@ -507,6 +594,7 @@
                   <th data-i18n="prices.colCurrency"></th>
                   <th data-i18n="prices.colDivider"></th>
                   <th data-i18n="prices.colFormula"></th>
+                  <th data-i18n="prices.colSector"></th>
                 </tr>
               </thead>
               <tbody id="gmapBody"></tbody>

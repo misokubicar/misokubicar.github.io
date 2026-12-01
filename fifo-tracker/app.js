@@ -23,6 +23,8 @@
   };
   const BROKER_NAMES = { XTB: 'XTB', T212: 'Trading 212' };
   const PRICE_SOURCES = ['xtb', 'manual', 'google', 'trade'];
+  const SECTORS = ['', 'tech', 'comm', 'cdisc', 'cstap', 'fin', 'health', 'ind', 'energy', 'mat', 'util', 're', 'etfBroad', 'etfOther', 'crypto', 'other'];
+  const CAT_COLORS = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#0ca30c', '#9085e9', '#e66767'];
   const TABS = ['overview', 'performance', 'lots', 'tax', 'dividends', 'data', 'prices'];
 
   // ---------------------------------------------------------------------------
@@ -42,7 +44,7 @@
     history: null,
     historySync: '',
     xtbSnapshots: {},
-    settings: { divTaxRate: 7, historyUrl: '', benchSymbol: 'ETR:VWCE' },
+    settings: { divTaxRate: 7, healthRate: 15, historyUrl: '', benchSymbol: 'ETR:VWCE' },
     demo: false,
   });
 
@@ -62,6 +64,11 @@
     divYear: 'ALL',
     txSearch: '',
     divTaxMode: 'EUR',
+    tickFilter: 'ALL',
+    filingYear: '',
+    simPos: '',
+    simQty: '',
+    simPrice: '',
   };
 
   // ---------------------------------------------------------------------------
@@ -264,6 +271,8 @@
     const rate = Number(input.settings && input.settings.divTaxRate);
     d.settings.divTaxRate = Number.isFinite(rate) && rate >= 0 && rate <= 100 ? rate : 7;
     const s = input.settings || {};
+    const hr = Number(s.healthRate);
+    d.settings.healthRate = Number.isFinite(hr) && hr >= 0 && hr <= 100 ? hr : 15;
     d.settings.historyUrl = typeof s.historyUrl === 'string' && /^https:\/\//i.test(s.historyUrl) ? s.historyUrl : '';
     d.settings.benchSymbol = typeof s.benchSymbol === 'string' && s.benchSymbol ? E.cleanMapping({ symbol: s.benchSymbol }).symbol : 'ETR:VWCE';
     d.history = normalizeHistory(input.history);
@@ -676,6 +685,7 @@
       ],
       summary.totalValue
     );
+    renderExposure(positions, summary.totalValue);
 
     // Upcoming exemptions
     const upcoming = calc.openLots.filter((l) => !l.isFree).sort((a, b) => a.daysLeft - b.daysLeft).slice(0, 5);
@@ -838,6 +848,7 @@
   }
 
   function renderPerformance() {
+    renderTickers();
     const tw = calc.twr;
     const ready = Boolean(tw && tw.points.length > 1);
     $('#perfSetup').hidden = ready;
@@ -1019,6 +1030,285 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Exposure: currency, country, sector (overview)
+  // ---------------------------------------------------------------------------
+
+  function groupedSplit(positions, total, keyOf, labelOf) {
+    const sums = {};
+    positions.forEach((p) => {
+      const k = keyOf(p) || '';
+      sums[k] = (sums[k] || 0) + p.marketValue;
+    });
+    const entries = Object.entries(sums).sort((a, b) => b[1] - a[1]);
+    const top = entries.slice(0, 6);
+    const rest = entries.slice(6);
+    if (rest.length) top.push(['__other', rest.reduce((s, x) => s + x[1], 0)]);
+    return splitBar(top.map(([k, v], i) => ({
+      label: k === '__other' ? t('ov.other') : labelOf(k),
+      value: v,
+      color: k === '__other' || !k ? 'var(--ink-3)' : CAT_COLORS[i % CAT_COLORS.length],
+    })), total);
+  }
+
+  function renderExposure(positions, total) {
+    $('#curSplit').innerHTML = groupedSplit(positions, total, (p) => E.currencyOf(p.ticker, data.meta), (k) => k || t('sec.unknown'));
+    $('#countrySplit').innerHTML = groupedSplit(positions, total, (p) => E.countryOf(p.ticker, data.meta), (k) => (k ? countryName(k) : t('sec.unknown')));
+    $('#sectorSplit').innerHTML = groupedSplit(positions, total, (p) => (data.meta[p.ticker] && data.meta[p.ticker].sector) || '', (k) => (k ? t(`sec.${k}`) : t('sec.notSet')));
+  }
+
+  function countryName(code) {
+    try {
+      const dn = new Intl.DisplayNames([ui.lang === 'sk' ? 'sk' : 'en'], { type: 'region' });
+      return `${dn.of(code)} (${code})`;
+    } catch (e) {
+      return code;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Per-ticker performance (performance tab, works without price history)
+  // ---------------------------------------------------------------------------
+
+  function renderTickers() {
+    $$('[data-action="tick-filter"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.f === ui.tickFilter)));
+    const all = E.tickerPerformance(data.transactions, data.dividends, calc);
+    const rows = all.filter((r) => ui.tickFilter === 'ALL' || (ui.tickFilter === 'OPEN' ? r.open : !r.open));
+    const L = (k) => esc(t(k));
+    $('#tickBody').innerHTML = rows.length
+      ? rows.map((r) => `
+          <tr>
+            <td class="cell-head" data-label="${L('col.ticker')}"><span class="ticker">${esc(r.ticker)}</span>${r.brokers.map(brokerBadge).join('')}<span class="sub">${esc(r.open ? t('tick.isOpen') : t('tick.isClosed', { date: fmtDate(r.lastDate) }))}</span></td>
+            <td class="num" data-label="${L('tick.bought')}">${esc(fmtEur(r.bought))}</td>
+            <td class="num" data-label="${L('tick.realized')}"><span class="${plClass(r.realized)}">${esc(fmtSignedEur(r.realized))}</span></td>
+            <td class="num" data-label="${L('tick.unrealized')}"><span class="${plClass(r.unrealized)}">${esc(r.open ? fmtSignedEur(r.unrealized) : '—')}</span></td>
+            <td class="num" data-label="${L('tick.dividends')}">${esc(r.dividends ? fmtEur(r.dividends) : '—')}</td>
+            <td class="num" data-label="${L('tick.total')}"><span class="${plClass(r.total)} strong">${esc(fmtSignedEur(r.total))}</span></td>
+            <td class="num" data-label="${L('tick.pct')}"><span class="${plClass(r.total)}">${esc(fmtPct(r.totalPct, true))}</span></td>
+          </tr>`).join('')
+      : emptyRow(7, 'data.empty');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tax return summary (DPFO type B)
+  // ---------------------------------------------------------------------------
+
+  function filingYears() {
+    const ys = new Set();
+    calc.realized.forEach((r) => ys.add(r.year));
+    data.dividends.forEach((d) => ys.add(d.date.slice(0, 4)));
+    data.income.forEach((x) => ys.add(x.date.slice(0, 4)));
+    return Array.from(ys).sort().reverse();
+  }
+
+  function currentFiling() {
+    const years = filingYears();
+    const prev = String(Number(calc.today.slice(0, 4)) - 1);
+    if (!years.includes(ui.filingYear)) ui.filingYear = years.includes(prev) ? prev : (years[0] || calc.today.slice(0, 4));
+    return E.taxFiling(calc, data.dividends, data.income, ui.filingYear, { divRatePct: data.settings.divTaxRate, meta: data.meta });
+  }
+
+  function renderFiling() {
+    const sel = $('#filingYear');
+    const years = filingYears();
+    const f = currentFiling();
+    sel.innerHTML = years.map((y) => `<option value="${esc(y)}">${esc(y)}</option>`).join('');
+    sel.value = ui.filingYear;
+    $('#filingTitle').textContent = t('file.title', { y: f.year });
+    const hi = $('#healthRate');
+    if (document.activeElement !== hi) hi.value = localNum(data.settings.healthRate);
+    const s = f.securities;
+    const line = (label, value, cls, note) => `<div class="fl-row ${cls || ''}"><span>${esc(label)}${note ? `<small>${esc(note)}</small>` : ''}</span><strong>${esc(value)}</strong></div>`;
+    const divRows = f.dividends.length
+      ? `<div class="table-wrap bordered"><table class="rt compact"><thead><tr><th>${esc(t('file.country'))}</th><th class="num">${esc(t('col.gross'))}</th><th class="num">${esc(t('col.withheld'))}</th><th class="num">${esc(t('col.net'))}</th><th class="num">${esc(t('col.topup'))}</th></tr></thead><tbody>${
+        f.dividends.map((d) => `<tr><td class="cell-head" data-label="${esc(t('file.country'))}">${esc(d.country === '??' ? t('sec.unknown') : countryName(d.country))}<span class="sub">${esc(t('div.entries', { n: d.count }))}</span></td><td class="num" data-label="${esc(t('col.gross'))}">${esc(fmtEur(d.gross))}</td><td class="num" data-label="${esc(t('col.withheld'))}">${esc(fmtEur(d.tax))}</td><td class="num" data-label="${esc(t('col.net'))}">${esc(fmtEur(d.net))}</td><td class="num" data-label="${esc(t('col.topup'))}">${esc(fmtEur(d.topup))}</td></tr>`).join('')
+      }</tbody></table></div>`
+      : `<p class="muted small">${esc(t('div.empty'))}</p>`;
+    const divTot = f.dividends.reduce((a, d) => ({ gross: a.gross + d.gross, tax: a.tax + d.tax, topup: a.topup + d.topup }), { gross: 0, tax: 0, topup: 0 });
+    $('#filingBody').innerHTML = `
+      <div class="filing">
+        <section class="fl-sec">
+          <h4>${esc(t('file.secTitle'))}</h4>
+          <p class="help">${esc(t('file.secWhere'))}</p>
+          ${line(t('file.proceeds'), fmtEur(s.proceeds), '', t('file.count', { n: s.count }))}
+          ${line(t('file.cost'), fmtEur(s.cost))}
+          ${line(t('file.result'), fmtSignedEur(s.result), plClass(s.result))}
+          ${line(t('file.exemption'), fmtEur(s.exemptionUsed), '', t('file.exemptionNote'))}
+          ${line(t('file.base'), fmtEur(s.base), 'fl-strong')}
+          ${line(t('file.tax19'), fmtEur(s.tax), 'fl-strong')}
+          ${line(t('file.health', { r: localNum(data.settings.healthRate) }), fmtEur(s.base * (data.settings.healthRate / 100)), 'fl-muted', t('file.healthNote'))}
+          ${line(t('file.exemptSales'), `${fmtEur(s.exemptProceeds)} · ${fmtSignedEur(s.exemptResult)}`, 'fl-muted', t('file.exemptSalesNote'))}
+        </section>
+        <section class="fl-sec">
+          <h4>${esc(t('file.divTitle'))}</h4>
+          <p class="help">${esc(t('file.divWhere', { r: localNum(data.settings.divTaxRate) }))}</p>
+          ${divRows}
+          ${line(t('file.divTotal'), `${fmtEur(divTot.gross)} · ${t('col.withheld').toLowerCase()} ${fmtEur(divTot.tax)}`)}
+          ${line(t('file.divTopup'), fmtEur(divTot.topup), 'fl-strong')}
+        </section>
+        <section class="fl-sec">
+          <h4>${esc(t('file.intTitle'))}</h4>
+          <p class="help">${esc(t('file.intWhere'))}</p>
+          ${line(t('file.intGross'), fmtEur(f.interest.gross), '', t('file.count', { n: f.interest.count }))}
+          ${line(t('file.intWithheld'), fmtEur(f.interest.withheld))}
+          ${line(t('file.intTax'), fmtEur(f.interest.skTax), 'fl-strong')}
+        </section>
+        <p class="note">${esc(t('file.disclaimer'))}</p>
+      </div>`;
+  }
+
+  function exportFilingCsv() {
+    const f = currentFiling();
+    const s = f.securities;
+    const rows = [
+      [t('file.secTitle'), t('file.proceeds'), s.proceeds],
+      [t('file.secTitle'), t('file.cost'), s.cost],
+      [t('file.secTitle'), t('file.result'), s.result],
+      [t('file.secTitle'), t('file.exemption'), s.exemptionUsed],
+      [t('file.secTitle'), t('file.base'), s.base],
+      [t('file.secTitle'), t('file.tax19'), s.tax],
+      ...f.dividends.flatMap((d) => [
+        [`${t('file.divTitle')} ${d.country}`, t('col.gross'), d.gross],
+        [`${t('file.divTitle')} ${d.country}`, t('col.withheld'), d.tax],
+        [`${t('file.divTitle')} ${d.country}`, t('col.topup'), d.topup],
+      ]),
+      [t('file.intTitle'), t('file.intGross'), f.interest.gross],
+      [t('file.intTitle'), t('file.intWithheld'), f.interest.withheld],
+      [t('file.intTitle'), t('file.intTax'), f.interest.skTax],
+    ];
+    csvExport(`danovy-podklad-${f.year}.csv`, [t('file.section'), t('file.item'), 'EUR'], rows);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sale simulation & tax tips
+  // ---------------------------------------------------------------------------
+
+  // Options are broker|ticker, because FIFO runs per broker.
+  function simOptions() {
+    const groups = {};
+    calc.rawLots.forEach((l) => {
+      const k = `${l.broker}|${l.ticker}`;
+      groups[k] = groups[k] || { key: k, broker: l.broker, ticker: l.ticker, qty: 0 };
+      groups[k].qty += l.remaining;
+    });
+    return Object.values(groups).sort((a, b) => a.ticker.localeCompare(b.ticker) || a.broker.localeCompare(b.broker));
+  }
+
+  function simPosition() {
+    return simOptions().find((o) => o.key === ui.simPos) || null;
+  }
+
+  function ytdTaxable() {
+    const y = calc.today.slice(0, 4);
+    return calc.realized.filter((r) => r.year === y && !r.taxFree).reduce((s, r) => s + r.pl, 0);
+  }
+
+  function renderSimulation() {
+    const opts = simOptions();
+    const sel = $('#simPos');
+    if (!opts.some((o) => o.key === ui.simPos)) ui.simPos = opts.length ? opts[0].key : '';
+    sel.innerHTML = opts.map((o) => `<option value="${esc(o.key)}">${esc(`${o.ticker} · ${BROKER_NAMES[o.broker] || o.broker} · ${fmtQty(o.qty)} ${t('sh')}`)}</option>`).join('');
+    sel.value = ui.simPos;
+    const pos = simPosition();
+    const box = $('#simResult');
+    if (!pos) {
+      box.innerHTML = `<p class="muted small">${esc(t('lots.empty'))}</p>`;
+      return;
+    }
+    const current = (calc.positions.find((p) => p.ticker === pos.ticker) || {}).currentPrice;
+    const priceInput = $('#simPrice');
+    if (document.activeElement !== priceInput && !ui.simPrice) priceInput.value = localNum(E.round(current || 0, 4));
+    const qty = E.parseNum(ui.simQty || $('#simQty').value);
+    const price = E.parseNum(ui.simPrice || priceInput.value) || current;
+    if (!(qty > 0) || !(price > 0)) {
+      box.innerHTML = `<p class="muted small">${esc(t('sim.enter'))}</p>`;
+      return;
+    }
+    const sim = E.simulateSale(calc.rawLots, pos.broker, pos.ticker, qty, price, calc.today, ytdTaxable());
+    const health = Math.max(0, sim.taxablePl) * (data.settings.healthRate / 100);
+    const partsHtml = sim.parts.map((p) => `
+      <div class="sim-part">
+        <span>${esc(fmtDate(p.date))} · ${esc(fmtQty(p.qty))} ${esc(t('sh'))} · ${esc(t('days', { n: p.daysHeld }))}</span>
+        <span class="${plClass(p.pl)} strong">${esc(fmtSignedEur(p.pl))}</span>
+        ${p.free ? `<span class="status s-free">${esc(t('status.free'))}</span>` : `<span class="status s-wait">${esc(t('status.from', { date: fmtDate(p.taxFreeFrom) }))}</span>`}
+      </div>`).join('');
+    box.innerHTML = `
+      ${qty > sim.available + 1e-9 ? `<p class="alert">${esc(t('sim.tooMany', { n: fmtQty(sim.available) }))}</p>` : ''}
+      <div class="sim-parts">${partsHtml}</div>
+      <div class="sim-sum">
+        <div><span>${esc(t('sim.proceeds'))}</span><strong>${esc(fmtEur(sim.proceeds))}</strong></div>
+        <div><span>${esc(t('sim.exemptPl'))}</span><strong class="${plClass(sim.exemptPl)}">${esc(fmtSignedEur(sim.exemptPl))}</strong></div>
+        <div><span>${esc(t('sim.taxablePl'))}</span><strong class="${plClass(sim.taxablePl)}">${esc(fmtSignedEur(sim.taxablePl))}</strong></div>
+        <div><span>${esc(t('sim.extraTax'))}</span><strong>${esc(fmtEur(sim.extraTax))}</strong></div>
+        <div><span>${esc(t('sim.health', { r: localNum(data.settings.healthRate) }))}</span><strong class="muted">${esc(fmtEur(health))}</strong></div>
+      </div>
+      <p class="help">${esc(t('sim.ytd', { v: fmtSignedEur(ytdTaxable()) }))}</p>
+      ${sim.waitHint ? `<p class="alert">${esc(t('sim.wait', { date: fmtDate(sim.waitHint.date), v: fmtEur(sim.waitHint.pl) }))}</p>` : ''}`;
+  }
+
+  function renderTips() {
+    const tips = E.taxTips(calc, calc.today, { waitDays: 60 });
+    const items = [];
+    tips.wait.slice(0, 6).forEach((w) => items.push(`
+      <li class="tip tip-wait"><strong>${esc(t(pluralKey('tips.waitTitle', w.daysLeft), { tk: w.ticker, d: w.daysLeft }))}</strong>
+      <span>${esc(t('tips.wait', { qty: fmtQty(w.qty), b: BROKER_NAMES[w.broker] || w.broker, date: fmtDate(w.taxFreeFrom), v: fmtEur(w.pl) }))}</span></li>`));
+    if (tips.ytdTaxable > 0) {
+      tips.harvest.slice(0, 5).forEach((h) => items.push(`
+        <li class="tip tip-harvest"><strong>${esc(t('tips.harvestTitle', { tk: h.ticker, v: fmtEur(-h.pl) }))}</strong>
+        <span>${esc(t(h.all ? 'tips.harvestAll' : 'tips.harvestPart', { qty: fmtQty(h.qty), b: BROKER_NAMES[h.broker] || h.broker }))}</span></li>`));
+    }
+    items.push(`<li class="tip"><strong>${esc(t('tips.headroomTitle', { y: tips.year }))}</strong><span>${esc(
+      tips.ytdTaxable <= 0
+        ? t('tips.headroomNeg', { v: fmtSignedEur(tips.ytdTaxable) })
+        : tips.headroom > 0 ? t('tips.headroom', { v: fmtSignedEur(tips.ytdTaxable), h: fmtEur(tips.headroom) }) : t('tips.over', { v: fmtSignedEur(tips.ytdTaxable) })
+    )}</span></li>`);
+    $('#tipsBody').innerHTML = `<ul class="tips">${items.join('')}</ul><p class="help">${esc(t('tips.note'))}</p>`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Dividend forecast (next 12 months)
+  // ---------------------------------------------------------------------------
+
+  function renderForecast() {
+    const fc = E.dividendForecast(data.transactions, data.dividends, calc.positions, calc.today);
+    $('#fcTotal').textContent = t('fc.total', { v: fmtEur(fc.total) });
+    const months = [];
+    let [y, m] = calc.today.split('-').map(Number);
+    for (let i = 0; i < 12; i++) {
+      m += 1;
+      if (m > 12) { m = 1; y += 1; }
+      months.push(`${y}-${String(m).padStart(2, '0')}`);
+    }
+    makeChart('chartForecast', {
+      type: 'bar',
+      data: {
+        labels: months.map(fmtMonth),
+        datasets: [{
+          data: months.map((ym) => E.round(fc.byMonth[ym] || 0, 2)),
+          backgroundColor: cssVar('--series-1'),
+          hoverBackgroundColor: cssVar('--series-1-hover'),
+          borderRadius: 4,
+          borderSkipped: 'start',
+          maxBarThickness: 22,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 250 },
+        plugins: { legend: { display: false }, tooltip: { ...tooltipBase(), callbacks: { label: (c) => ` ${fmtEur(c.parsed.y)}` } } },
+        scales: {
+          x: { grid: { display: false }, border: { color: cssVar('--axis') }, ticks: { maxRotation: 0, autoSkipPadding: 8 } },
+          y: { beginAtZero: true, grid: { color: cssVar('--grid') }, border: { display: false }, ticks: { callback: (v) => fmtEur0(v), maxTicksLimit: 5 } },
+        },
+      },
+    });
+    const next = fc.payments.filter((p) => p.date > calc.today).slice(0, 12);
+    $('#fcList').innerHTML = next.length
+      ? next.map((p) => `<li><span class="ticker">${esc(p.ticker)}</span><span class="muted">${esc(fmtDate(p.date))}</span><strong>${esc(fmtEur(p.net))}</strong></li>`).join('')
+      : `<li class="up-empty">${esc(t('fc.empty'))}</li>`;
+  }
+
+  // ---------------------------------------------------------------------------
   // Tab: Lots
   // ---------------------------------------------------------------------------
 
@@ -1107,6 +1397,9 @@
           </tr>`)
         .join('')
       : emptyRow(10, 'tax.empty');
+    renderFiling();
+    renderSimulation();
+    renderTips();
   }
 
   // ---------------------------------------------------------------------------
@@ -1117,6 +1410,8 @@
     const years = Array.from(new Set(data.dividends.map((d) => d.date.slice(0, 4)))).sort().reverse();
     ui.divYear = fillYearSelect($('#divYear'), years, ui.divYear, 'tax.allYears');
     const rateInput = $('#divRate');
+    const healthInput = $('#healthRate');
+    if (healthInput && document.activeElement !== healthInput) healthInput.value = localNum(data.settings.healthRate);
     if (document.activeElement !== rateInput) rateInput.value = localNum(data.settings.divTaxRate);
     const rep = E.dividendReport(data.dividends, ui.divYear, data.settings.divTaxRate);
 
@@ -1208,6 +1503,7 @@
         .join('')
       : emptyRow(9, 'div.empty');
 
+    renderForecast();
     updateDivPreview();
   }
 
@@ -1605,6 +1901,7 @@
               <td data-label="${esc(t('prices.colCurrency'))}"><select class="input input-sm" data-change="gmap" data-field="currency" data-ticker="${T}" aria-label="${esc(`${t('prices.colCurrency')} ${ticker}`)}">${CURRENCIES.map((c) => `<option value="${c}"${cfg.currency === c ? ' selected' : ''}>${c}</option>`).join('')}</select></td>
               <td data-label="${esc(t('prices.colDivider'))}"><select class="input input-sm" data-change="gmap" data-field="divider" data-ticker="${T}" aria-label="${esc(`${t('prices.colDivider')} ${ticker}`)}"><option value="1"${cfg.divider === 1 ? ' selected' : ''}>1</option><option value="100"${cfg.divider === 100 ? ' selected' : ''}>100 (GBX)</option></select></td>
               <td data-label="${esc(t('prices.colFormula'))}"><code class="formula">${esc(E.googleFormula(i + 2, cfg.currency, cfg.divider))}</code></td>
+              <td data-label="${esc(t('prices.colSector'))}"><select class="input input-sm" data-change="sector" data-ticker="${T}" aria-label="${esc(`${t('prices.colSector')} ${ticker}`)}">${SECTORS.map((k) => `<option value="${k}"${((data.meta[ticker] && data.meta[ticker].sector) || '') === k ? ' selected' : ''}>${esc(k ? t(`sec.${k}`) : t('sec.none'))}</option>`).join('')}</select></td>
             </tr>`;
         })
         .join('')
@@ -1909,6 +2206,23 @@
       ui.expanded = allOpen ? new Set() : new Set(tickers);
       renderPositionsTable();
     },
+    'tick-filter': (el) => {
+      ui.tickFilter = el.dataset.f;
+      renderTickers();
+    },
+    'sim-all': () => {
+      const pos = simPosition();
+      if (!pos) return;
+      ui.simQty = localNum(E.round(pos.qty, 6));
+      $('#simQty').value = ui.simQty;
+      renderSimulation();
+    },
+    'print-filing': () => {
+      document.body.classList.add('printing-filing');
+      window.print();
+      setTimeout(() => document.body.classList.remove('printing-filing'), 500);
+    },
+    'export-filing': exportFilingCsv,
     'refresh-prices': refreshAll,
     'load-history': saveHistoryUrl,
     'copy-history': copyHistorySheet,
@@ -1954,6 +2268,12 @@
       const key = e.target.dataset.input;
       if (key) {
         ui[key] = e.target.value;
+        if (key === 'simPos') {
+          ui.simQty = '';
+          ui.simPrice = '';
+          $('#simQty').value = '';
+          $('#simPrice').value = '';
+        }
         renderTab(ui.tab);
         return;
       }
@@ -1976,6 +2296,17 @@
         toast(t('price.set', { ticker: el.dataset.ticker, price: fmtEur(val) }), 'success');
       } else if (kind === 'gmap') {
         updateMapping(el.dataset.ticker, el.dataset.field, el.value);
+      } else if (kind === 'health-rate') {
+        const val = E.parseNum(el.value);
+        if (Number.isFinite(val) && val >= 0 && val <= 100) {
+          data.settings.healthRate = val;
+          save();
+        }
+        renderTax();
+      } else if (kind === 'sector') {
+        const tk = el.dataset.ticker;
+        data.meta[tk] = { ...(data.meta[tk] || {}), sector: SECTORS.includes(el.value) ? el.value : '' };
+        save();
       } else if (kind === 'bench') {
         data.settings.benchSymbol = E.cleanMapping({ symbol: el.value }).symbol || 'ETR:VWCE';
         save();

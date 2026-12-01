@@ -724,6 +724,222 @@
     return [header.join('\t'), formulas.join('\t')].join('\n');
   }
 
+  // ---------------------------------------------------------------------------
+  // Per-ticker performance, sale simulation, tax tips, tax filing summary,
+  // dividend forecast, currency / country exposure
+  // ---------------------------------------------------------------------------
+
+  const SUFFIX_COUNTRY = {
+    '.US': 'US', '.DE': 'DE', '.UK': 'GB', '.L': 'GB', '.FR': 'FR', '.NL': 'NL', '.IT': 'IT', '.ES': 'ES',
+    '.PL': 'PL', '.CH': 'CH', '.SW': 'CH', '.CZ': 'CZ', '.DK': 'DK', '.BE': 'BE', '.PT': 'PT', '.FI': 'FI',
+    '.SE': 'SE', '.NO': 'NO', '.AT': 'AT', '.IE': 'IE',
+  };
+
+  // Issuer country: ISIN prefix when known (ETFs → fund domicile, e.g. IE), else the ticker suffix.
+  function countryOf(ticker, meta) {
+    const isin = meta && meta[ticker] && meta[ticker].isin;
+    if (isin && /^[A-Z]{2}/.test(isin)) return isin.slice(0, 2);
+    for (const [suf, c] of Object.entries(SUFFIX_COUNTRY)) if (ticker.endsWith(suf)) return c;
+    return '';
+  }
+
+  // Quote currency of the listing (not the economic exposure of an ETF).
+  function currencyOf(ticker, meta) {
+    const cur = meta && meta[ticker] && meta[ticker].currency;
+    if (cur) return cur === 'GBX' ? 'GBP' : cur;
+    for (const [suf, cfg] of Object.entries(SUFFIX_MAP)) if (ticker.endsWith(suf)) return cfg.cur === 'GBX' ? 'GBP' : cfg.cur;
+    return '';
+  }
+
+  /** Every ticker ever traded: realized + unrealized + net dividends. */
+  function tickerPerformance(transactions, dividends, fifo) {
+    const map = {};
+    const row = (tk) => (map[tk] = map[tk] || { ticker: tk, bought: 0, realized: 0, unrealized: 0, dividends: 0, value: 0, cost: 0, open: false, brokers: new Set(), firstDate: '', lastDate: '' });
+    for (const tx of transactions) {
+      if (tx.type !== 'BUY' && tx.type !== 'SELL') continue;
+      const r = row(cleanTicker(tx.ticker));
+      if (tx.type === 'BUY') r.bought += tx.qty * tx.priceEur;
+      r.brokers.add(tx.broker);
+      if (!r.firstDate || tx.date < r.firstDate) r.firstDate = tx.date;
+      if (!r.lastDate || tx.date > r.lastDate) r.lastDate = tx.date;
+    }
+    for (const x of fifo.realized) row(x.ticker).realized += x.pl;
+    for (const p of fifo.positions) {
+      const r = row(p.ticker);
+      r.unrealized += p.unrealized;
+      r.value += p.marketValue;
+      r.cost += p.costBasis;
+      r.open = true;
+    }
+    for (const d of dividends) row(cleanTicker(d.ticker)).dividends += Number(d.netEur) || 0;
+    return Object.values(map)
+      .map((r) => {
+        const total = r.realized + r.unrealized + r.dividends;
+        return { ...r, brokers: Array.from(r.brokers).sort(), total, totalPct: r.bought > 0 ? (total / r.bought) * 100 : 0 };
+      })
+      .sort((a, b) => b.total - a.total);
+  }
+
+  // Slovak tax on the year's taxable securities result: 500 € exemption on the net, then 19 %.
+  function securitiesTax(net, opts = {}) {
+    const exemption = opts.exemption === undefined ? 500 : opts.exemption;
+    const rate = opts.rate === undefined ? 0.19 : opts.rate;
+    const base = Math.max(0, net - exemption);
+    return { base, tax: base * rate };
+  }
+
+  /**
+   * What would selling `qty` shares of `ticker` at `broker` for `price` (EUR) today do?
+   * FIFO: the oldest open lots at that broker go first.
+   */
+  function simulateSale(rawLots, broker, ticker, qty, price, today, ytdTaxable, opts = {}) {
+    const lots = rawLots
+      .filter((l) => l.broker === broker && l.ticker === ticker)
+      .sort((a, b) => a.ts - b.ts);
+    const available = lots.reduce((s, l) => s + l.remaining, 0);
+    let left = Math.min(qty, available);
+    const parts = [];
+    for (const l of lots) {
+      if (left <= EPS) break;
+      const q = Math.min(left, l.remaining);
+      const cost = q * l.priceEur;
+      const proceeds = q * price;
+      const free = today >= l.taxFreeFrom;
+      parts.push({ date: l.date, qty: q, cost, proceeds, pl: proceeds - cost, free, taxFreeFrom: l.taxFreeFrom, daysHeld: daysBetween(l.date, today) });
+      left = round(left - q, 9);
+    }
+    const sum = (f) => parts.reduce((s, p) => s + f(p), 0);
+    const exemptPl = sum((p) => (p.free ? p.pl : 0));
+    const taxablePl = sum((p) => (p.free ? 0 : p.pl));
+    const before = securitiesTax(ytdTaxable, opts).tax;
+    const after = securitiesTax(ytdTaxable + taxablePl, opts).tax;
+    // Lots in this sale that become exempt soon: waiting would make their gain tax-free.
+    const soon = parts.filter((p) => !p.free && p.pl > 0 && daysBetween(today, p.taxFreeFrom) <= 60);
+    return {
+      parts,
+      available,
+      qty: sum((p) => p.qty),
+      proceeds: sum((p) => p.proceeds),
+      cost: sum((p) => p.cost),
+      exemptPl,
+      taxablePl,
+      extraTax: after - before,
+      healthBase: Math.max(0, taxablePl),
+      waitHint: soon.length ? { date: soon.reduce((m, p) => (p.taxFreeFrom > m ? p.taxFreeFrom : m), ''), pl: soon.reduce((s, p) => s + p.pl, 0) } : null,
+    };
+  }
+
+  /**
+   * FIFO-aware tax tips for the current year:
+   *  - wait: lots with a gain that turn exempt within `waitDays`
+   *  - harvest: selling a whole holding (oldest lots first) would realize a taxable LOSS,
+   *    which offsets this year's taxable gains
+   *  - headroom: how much taxable gain still fits under the 500 € exemption
+   */
+  function taxTips(fifo, today, opts = {}) {
+    const waitDays = opts.waitDays || 60;
+    const year = today.slice(0, 4);
+    const ytdTaxable = fifo.realized.filter((r) => r.year === year && !r.taxFree).reduce((s, r) => s + r.pl, 0);
+    const wait = fifo.rawLots
+      .filter((l) => !l.isFree && l.unrealized > 0.5 && l.daysLeft <= waitDays)
+      .sort((a, b) => a.daysLeft - b.daysLeft)
+      .map((l) => ({ ticker: l.ticker, broker: l.broker, date: l.date, qty: l.remaining, pl: l.unrealized, taxFreeFrom: l.taxFreeFrom, daysLeft: l.daysLeft }));
+    const groups = {};
+    for (const l of fifo.rawLots) (groups[`${l.broker}|${l.ticker}`] = groups[`${l.broker}|${l.ticker}`] || []).push(l);
+    const harvest = [];
+    for (const lots of Object.values(groups)) {
+      lots.sort((a, b) => a.ts - b.ts);
+      let qty = 0;
+      let taxable = 0;
+      let best = { pl: 0, qty: 0 };
+      for (const l of lots) {
+        qty += l.remaining;
+        if (!l.isFree) taxable += l.unrealized;
+        if (taxable < best.pl) best = { pl: taxable, qty };
+      }
+      if (best.pl < -1) harvest.push({ ticker: lots[0].ticker, broker: lots[0].broker, qty: best.qty, pl: best.pl, all: Math.abs(best.qty - qty) < EPS });
+    }
+    harvest.sort((a, b) => a.pl - b.pl);
+    const exemption = opts.exemption === undefined ? 500 : opts.exemption;
+    return { year, ytdTaxable, wait, harvest, headroom: Math.max(0, exemption - Math.max(0, ytdTaxable)) };
+  }
+
+  /** Numbers for the Slovak tax return (DPFO type B) of one calendar year. */
+  function taxFiling(fifo, dividends, income, year, opts = {}) {
+    const rep = taxReport(fifo.realized, year);
+    const sec = securitiesTax(rep.taxable.pl, opts);
+    const divRate = (Number(opts.divRatePct) || 0) / 100;
+    const byCountry = {};
+    for (const d of dividends) {
+      if (!String(d.date).startsWith(year)) continue;
+      const c = countryOf(cleanTicker(d.ticker), opts.meta) || '??';
+      const b = (byCountry[c] = byCountry[c] || { country: c, gross: 0, tax: 0, net: 0, topup: 0, count: 0 });
+      const gross = Number(d.grossEur) || 0;
+      const tax = Number(d.taxEur) || 0;
+      b.gross += gross;
+      b.tax += tax;
+      b.net += Number(d.netEur) || 0;
+      b.topup += Math.max(0, gross * divRate - tax);
+      b.count += 1;
+    }
+    const inc = income.filter((x) => String(x.date).startsWith(year));
+    const incGross = inc.reduce((s, x) => s + (Number(x.grossEur) || 0), 0);
+    const incTax = inc.reduce((s, x) => s + (Number(x.taxEur) || 0), 0);
+    return {
+      year,
+      securities: {
+        proceeds: rep.taxable.proceeds,
+        cost: rep.taxable.cost,
+        result: rep.taxable.pl,
+        exemptionUsed: Math.min(Math.max(0, rep.taxable.pl), opts.exemption === undefined ? 500 : opts.exemption),
+        base: sec.base,
+        tax: sec.tax,
+        exemptProceeds: rep.exempt.proceeds,
+        exemptResult: rep.exempt.pl,
+        count: rep.taxable.count,
+      },
+      dividends: Object.values(byCountry).sort((a, b) => b.gross - a.gross),
+      interest: { gross: incGross, withheld: incTax, skTax: Math.max(0, incGross * 0.19 - incTax), count: inc.length },
+    };
+  }
+
+  // Shares of each ticker held at the end of `date` (all brokers; splits applied).
+  function sharesAt(transactions, ticker, date) {
+    let q = 0;
+    for (const t of sortTransactions(transactions)) {
+      if (t.date > date) break;
+      if (cleanTicker(t.ticker) !== ticker) continue;
+      if (t.type === 'BUY') q += t.qty;
+      else if (t.type === 'SELL') q -= t.qty;
+      else if (t.type === 'SPLIT' && t.ratio > 0) q *= t.ratio;
+    }
+    return Math.max(0, round(q, 9));
+  }
+
+  /**
+   * Next 12 months of dividends: each payment of the last 12 months, per share held on its
+   * pay date, times the shares held today, moved one year forward. Only current holdings.
+   */
+  function dividendForecast(transactions, dividends, positions, today) {
+    const held = {};
+    positions.forEach((p) => { held[p.ticker] = p.qty; });
+    const from = addDays(today, -365);
+    const out = [];
+    for (const d of dividends) {
+      const tk = cleanTicker(d.ticker);
+      if (!(held[tk] > 0) || d.date <= from || d.date > today) continue;
+      const sh = sharesAt(transactions, tk, d.date);
+      if (!(sh > 0)) continue;
+      const perShareNet = (Number(d.netEur) || 0) / sh;
+      const perShareGross = (Number(d.grossEur) || 0) / sh;
+      out.push({ ticker: tk, date: addDays(d.date, 365), net: perShareNet * held[tk], gross: perShareGross * held[tk] });
+    }
+    out.sort((a, b) => a.date.localeCompare(b.date));
+    const byMonth = {};
+    out.forEach((x) => { const ym = x.date.slice(0, 7); byMonth[ym] = (byMonth[ym] || 0) + x.net; });
+    return { payments: out, byMonth, total: out.reduce((s, x) => s + x.net, 0) };
+  }
+
   function cashFlows(transactions, dividends, terminalValue, today) {
     const flows = transactions.map((tx) => ({
       date: tx.date,
@@ -1418,6 +1634,14 @@
     annualize,
     yearlyReturns,
     historySheet,
+    countryOf,
+    currencyOf,
+    tickerPerformance,
+    securitiesTax,
+    simulateSale,
+    taxTips,
+    taxFiling,
+    dividendForecast,
     parseXtbWorkbook,
     parseT212,
     migrateDedupKey,

@@ -100,9 +100,15 @@
         VFEM: price(63.5),
       },
       meta: {
-        'EUNL.DE': { category: 'ETF' },
-        'MEUD.FR': { category: 'ETF' },
-        VFEM: { category: 'ETF' },
+        'EUNL.DE': { category: 'ETF', sector: 'etfBroad' },
+        'MEUD.FR': { category: 'ETF', sector: 'etfBroad' },
+        VFEM: { category: 'ETF', sector: 'etfOther', currency: 'EUR', isin: 'IE0000000001' },
+        NVDA: { currency: 'USD', isin: 'US0000000001', sector: 'tech' },
+        O: { currency: 'USD', isin: 'US0000000002', sector: 're' },
+        KO: { currency: 'USD', isin: 'US0000000003', sector: 'cstap' },
+        'V.US': { sector: 'fin' },
+        'AAPL.US': { sector: 'tech' },
+        'ASML.NL': { sector: 'tech' },
       },
     };
   }

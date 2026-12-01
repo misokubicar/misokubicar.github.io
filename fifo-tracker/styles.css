@@ -392,6 +392,54 @@ main.wrap { display: flex; flex-direction: column; gap: 18px; padding-top: 22px;
 .lot-status { display: flex; flex-direction: column; align-items: flex-start; }
 .lot-status .sub { margin-top: 2px; }
 
+/* ---------- Tax filing, simulation, tips, forecast ---------- */
+.filing { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.filing > .note { grid-column: 1 / -1; padding: 0; }
+.fl-sec { background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fl-sec h4 { font-size: 14px; font-weight: 600; }
+.fl-sec .help { margin: 2px 0 8px; }
+.fl-sec .table-wrap { margin: 4px 0 8px; }
+.fl-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 6px 0; border-top: 1px dashed var(--border); font-size: 13px; }
+.fl-row span { color: var(--ink-2); display: flex; flex-direction: column; }
+.fl-row small { color: var(--ink-3); font-size: 11px; }
+.fl-row strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fl-row.fl-strong span { color: var(--ink); font-weight: 600; }
+.fl-row.fl-muted strong { color: var(--ink-2); font-weight: 500; }
+.fl-row.gain strong { color: var(--gain); }
+.fl-row.loss strong { color: var(--loss); }
+.sim-form { grid-template-columns: 2fr 1fr 1fr auto; align-items: end; margin-bottom: 14px; }
+.sim-parts { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
+.sim-part { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--border); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.sim-part:first-child { border-top: 0; }
+.sim-sum { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.sim-sum div { display: flex; flex-direction: column; gap: 2px; background: var(--surface-sunken); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.sim-sum span { font-size: 11.5px; color: var(--ink-3); }
+.sim-sum strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+#simResult .alert { margin: 10px 0; }
+.tips { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.tip { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 10px; background: var(--surface-sunken); border: 1px solid var(--border); border-left-width: 3px; font-size: 12.5px; color: var(--ink-2); }
+.tip strong { color: var(--ink); font-size: 13px; }
+.tip-wait { border-left-color: var(--warn); }
+.tip-harvest { border-left-color: var(--series-1); }
+.fc-list { list-style: none; display: flex; flex-direction: column; }
+.fc-list li { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--border); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.fc-list li:first-child { border-top: 0; }
+@media (max-width: 1080px) { .filing { grid-template-columns: 1fr; } .sim-sum { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .sim-form { grid-template-columns: 1fr 1fr; } .sim-form .field:first-child { grid-column: 1 / -1; } .sim-sum { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+@media print {
+  body.printing-filing { background: #fff; color: #000; }
+  body.printing-filing::before { display: none; }
+  body.printing-filing .topbar, body.printing-filing .footer, body.printing-filing .kpis, body.printing-filing .tabs,
+  body.printing-filing #demoBanner, body.printing-filing .panel > *:not(#filingCard), body.printing-filing .panel:not(#panel-tax),
+  body.printing-filing #filingCard .filters, body.printing-filing .toasts { display: none !important; }
+  body.printing-filing #panel-tax { display: block !important; }
+  body.printing-filing #filingCard, body.printing-filing .fl-sec { background: #fff; border-color: #ccc; color: #000; }
+  body.printing-filing .fl-row span, body.printing-filing .fl-row small, body.printing-filing .help, body.printing-filing .muted, body.printing-filing .note { color: #333 !important; }
+  body.printing-filing .filing { grid-template-columns: 1fr; }
+  body.printing-filing .rt td, body.printing-filing .rt th { color: #000; background: #fff; }
+}
+
 /* ---------- Import / forms ---------- */
 .dropzone {
   width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;
