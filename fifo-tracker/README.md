@@ -10,8 +10,10 @@ A personal portfolio tracker for Slovak investors who use **XTB** and **Trading 
 - **Slovak 1-year holding test.** A sale is exempt from the day after the purchase anniversary (29 Feb → 28 Feb). Each open lot shows days held and the date it becomes exempt.
 - **Sales & tax report per year.** Exempt vs. taxable proceeds, cost and result. Gains and losses offset within a year, and each year is floored at zero. Exports to CSV.
 - **Dividends & interest.** Gross, foreign withholding tax, net, an estimated Slovak top-up at a configurable rate, and cash interest. Exports to CSV.
-- **Performance.** Daily time-weighted return (TWR) since start, YTD, 12 months and per calendar year, compared with a benchmark. Also max drawdown, money-weighted return (XIRR) and value vs. money put in.
-- **Allocation.** Position weights, broker split, and the share of value that already passed the holding test.
+- **Performance.** Time-weighted return (TWR) since start, YTD, 12 months and per calendar year, compared with a benchmark. Also max drawdown, money-weighted return (XIRR) and value vs. money put in.
+- **Automatic prices.** With a free [Alpha Vantage](https://www.alphavantage.co/support/#api-key) key the app downloads weekly closes for every holding, converts them to EUR at ECB rates and uses them for current prices and the TWR history. The free plan allows 25 requests a day: open positions are refreshed in rotation (no price older than about two days), the rest goes to loading the history of sold positions until it is complete.
+- **Allocation.** Position weights, asset type (stocks / ETFs / crypto), broker, currency, country and sector. Known instruments are classified from a built-in list; ETFs and crypto form their own groups in the country split.
+- **Removing a position.** A position can be removed by hand; its records are kept so it can be restored, and later imports do not bring it back.
 
 ## Accuracy rules
 
@@ -23,6 +25,7 @@ A personal portfolio tracker for Slovak investors who use **XTB** and **Trading 
 | Currency | Trades settled in the Trading 212 USD wallet are converted at the **ECB reference rate** of the trade date. |
 | Stock splits | Lots keep their purchase date and total cost; shares × ratio, price ÷ ratio. |
 | Re-imports | Idempotent: importing the same or overlapping files again adds nothing. |
+| Downloaded prices | Each guessed symbol is checked against the user's own trade prices (at least half within ±30 %), so a different security with the same ticker is rejected. Raw closes are put into today's share units with the portfolio's own split records. |
 
 Checked against real exports: per fully closed ticker, realized P/L matches XTB's own Profit/Loss to the cent. It matches Trading 212's Result minus exactly the FX fees, which Trading 212 leaves out.
 
@@ -33,7 +36,7 @@ No backend and no account. Files are parsed in the browser and the data stays in
 - **Public page = demo only.** Visitors see a generated sample portfolio; nothing is read from or written to storage.
 - **Full app on own devices.** Opening the private link once (`?app=1`) switches that device to the full app for good. It installs as a PWA ("My Tracker") on Windows, Android and iOS and works offline.
 - **Profiles.** Besides your own portfolio you can load a friend's portfolio from the file they share (read-only, as of its date). Nothing is synced through a server.
-- Price history for TWR comes from your own published Google Sheet, which holds only tickers and prices.
+- Prices come from Alpha Vantage, which only sees ticker symbols. The API key stays on the device and is never in backups or shared files.
 
 ## Code
 

@@ -740,21 +740,93 @@
   // Trading 212 drops "ETF" from fund names but marks share classes: "(Acc)", "(Dist)".
   const ETF_NAME = /\b(ETF|ETC|ETN|ETP|UCITS)\b|\((Acc|Dist|Inc)\)|iShares|Vanguard|Xtrackers|Amundi|SPDR|WisdomTree|Lyxor|VanEck|Global X|HANetf|KraneShares|Avantis|First Trust|Ossiam|Legal & General|L&G /i;
   const CRYPTO_NAME = /bitcoin|ethereum|\bether\b|crypto|solana|\bXRP\b|cardano|polkadot|litecoin/i;
+  // Known instruments (instruments.js): sector, verified ISIN and, for ADRs/GDRs and holding
+  // companies, the country the business is really from.
+  const INSTRUMENT_BY_SYMBOL = {};
+  const INSTRUMENT_BY_ISIN = {};
+  for (const [syms, isin, sector, country] of (root.FT && root.FT.instruments) || []) {
+    const fund = sector.startsWith('etf') || sector === 'crypto';
+    const entry = { isin, sector, country: country || '', primary: syms[0], fund };
+    syms.forEach((s) => { INSTRUMENT_BY_SYMBOL[s] = entry; });
+    if (isin) INSTRUMENT_BY_ISIN[isin] = entry;
+  }
+  const entryCountry = (e) => e.country || (e.isin ? e.isin.slice(0, 2) : e.fund ? '' : 'US');
+  // Irish-domiciled companies (most other IE ISINs are funds).
+  const IE_STOCKS = ['IE00B4BNMY34', 'IE00BTN1Y115', 'IE000S9YS762', 'IE00B8KQN827', 'IE00BK9ZQ967', 'IE00BY7QL619',
+    'IE00BKVD2N49', 'IE00BLP1HW54', 'IE00BFY8C754', 'IE00BWT6H894', 'IE00028FXN24', 'IE0001827041', 'IE00BYTBXV33',
+    'IE0004906560', 'IE0004927939', 'IE00BF0L3536', 'IE00BD1RP616', 'IE00BFRT3W74', 'IE00BLS09M33', 'IE00BDB6Q211',
+    'IE00B4Q5ZN47', 'IE00BGH1M568', 'IE0000669501', 'IE0005711209', 'IE00BLNN3691', 'IE00BJ3V9050'];
+
+  function instrumentOf(ticker, meta) {
+    const tk = cleanTicker(ticker);
+    const m = (meta && meta[tk]) || {};
+    if (m.isin && INSTRUMENT_BY_ISIN[m.isin]) return INSTRUMENT_BY_ISIN[m.isin];
+    const exact = INSTRUMENT_BY_SYMBOL[tk];
+    if (m.isin) {
+      // The broker gave an ISIN the list does not have: trust the symbol only for an entry
+      // without an ISIN, and only for a US listing in USD or a UCITS fund (IE/LU).
+      const e = exact;
+      if (!e || e.isin) return null;
+      if (e.fund) return /^(IE|LU)/.test(m.isin) ? e : null;
+      return m.currency === 'USD' && !/^(IE|LU)/.test(m.isin) ? e : null;
+    }
+    if (exact) return exact;
+    // XTB adds the exchange (NVD.DE, ABEA.DE, EUNL.DE, AZN.US).
+    const sm = tk.match(/^(.+)(\.[A-Z]{2,3})$/);
+    if (!sm) return null;
+    const e = INSTRUMENT_BY_SYMBOL[sm[1]];
+    if (!e) return null;
+    const usIsin = !e.isin || /^US/.test(e.isin);
+    // US listing: US companies, ADRs and US funds; never a European company or a UCITS fund.
+    if (sm[2] === '.US') return usIsin && !(e.fund && entryCountry(e) !== 'US' && e.isin) ? e : null;
+    // European exchanges: UCITS funds, US companies (NVD.DE), others only on their home exchange.
+    if (e.fund) return entryCountry(e) === 'US' ? null : e;
+    if (entryCountry(e) === 'US') return e;
+    return SUFFIX_COUNTRY[sm[2]] === entryCountry(e) ? e : null;
+  }
+
   function assetTypeOf(ticker, meta) {
     const m = (meta && meta[ticker]) || {};
     if (m.assetType === 'stock' || m.assetType === 'etf' || m.assetType === 'crypto') return m.assetType;
+    const known = instrumentOf(ticker, meta);
+    if (known) return known.sector === 'crypto' ? 'crypto' : known.sector.startsWith('etf') ? 'etf' : 'stock';
     const base = ticker.replace(/\.[A-Z]{1,3}$/, '');
     const name = String(m.name || '');
     const cat = String(m.category || '').toUpperCase();
     if (CRYPTO_TICKERS.includes(base) || CRYPTO_NAME.test(name) || cat === 'CRT' || cat === 'CRYPTO') return 'crypto';
     if (cat.includes('ETF') || ETF_NAME.test(name)) return 'etf';
+    // Irish and Luxembourg funds (UCITS) carry IE/LU ISINs; Irish companies are listed above.
+    if (/^IE/.test(m.isin || '') && !IE_STOCKS.includes(m.isin)) return 'etf';
     return 'stock';
   }
 
-  // Issuer country: ISIN prefix when known (ETFs → fund domicile, e.g. IE), else the ticker suffix.
+  // Broad-market funds (world, S&P 500, Europe, emerging markets); everything else is "other".
+  const BROAD_ETF = /all[- ]world|msci world|ftse all|acwi|s&p 500|core s&p|euro ?stoxx 50|stoxx europe 600|msci europe\b|msci usa\b|total (world|market)|developed world|emerging markets|msci em\b|prime global/i;
+
+  // Sector: manual choice wins; then the built-in list; ETFs and crypto get their own groups.
+  function sectorOf(ticker, meta) {
+    const m = (meta && meta[ticker]) || {};
+    if (m.sector) return m.sector;
+    const type = assetTypeOf(ticker, meta);
+    if (type === 'crypto') return 'crypto';
+    const known = instrumentOf(ticker, meta);
+    const knownFund = Boolean(known && (known.sector.startsWith('etf') || known.sector === 'crypto'));
+    if (type === 'etf') {
+      if (known && known.sector.startsWith('etf')) return known.sector;
+      return BROAD_ETF.test(m.name || '') ? 'etfBroad' : 'etfOther';
+    }
+    return known && !knownFund ? known.sector : '';
+  }
+
+  // Issuer country for tax and exposure: the built-in list knows where ADRs/GDRs really
+  // come from (TSM → TW); otherwise the ISIN prefix (ETFs → fund domicile, e.g. IE),
+  // else the ticker suffix.
   function countryOf(ticker, meta) {
+    const known = instrumentOf(ticker, meta);
+    if (known && known.country) return known.country;
     const isin = meta && meta[ticker] && meta[ticker].isin;
     if (isin && /^[A-Z]{2}/.test(isin)) return isin.slice(0, 2);
+    if (known && entryCountry(known)) return entryCountry(known);
     for (const [suf, c] of Object.entries(SUFFIX_COUNTRY)) if (ticker.endsWith(suf)) return c;
     return '';
   }
@@ -1637,6 +1709,234 @@
     return `=${base}*GOOGLEFINANCE("CURRENCY:${fx}EUR")`;
   }
 
+  // ---------------------------------------------------------------------------
+  // Alpha Vantage bridge (free API key): symbol guesses, response parsing and the
+  // EUR price history the TWR uses. Network and storage stay in app.js.
+  // ---------------------------------------------------------------------------
+
+  // Alpha Vantage writes share classes with a dash (BRK.B -> BRK-B).
+  const avBase = (s) => String(s || '').toUpperCase().replace(/\./g, '-').replace(/[^A-Z0-9-]/g, '');
+  const cleanAvSymbol = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9.-]/g, '').slice(0, 24);
+  const AV_CURRENCIES = ['EUR', 'USD', 'GBX', 'GBP', 'CHF', 'DKK', 'SEK', 'NOK', 'PLN', 'CZK', 'CAD', 'JPY', 'HKD', 'AUD'];
+
+  /**
+   * Ordered symbol guesses for one ticker, each with the currency its prices are quoted in.
+   * `manual` is the user's own symbol for the ticker and always comes first.
+   */
+  function avCandidates(ticker, meta, manual) {
+    const out = [];
+    const add = (sym, cur) => {
+      const s = cleanAvSymbol(sym);
+      if (s && AV_CURRENCIES.includes(cur) && !out.some((c) => c.sym === s)) out.push({ sym: s, cur });
+    };
+    if (manual && manual.sym) add(manual.sym, AV_CURRENCIES.includes(manual.cur) ? manual.cur : 'EUR');
+    const tk = cleanTicker(ticker);
+    if (!tk) return out;
+    const m = (meta && meta[tk]) || {};
+    // A US company traded elsewhere (AMZN.DE, NVD, ABEA.DE…): its US listing is the same share.
+    const known = instrumentOf(tk, meta);
+    if (known && !known.fund && entryCountry(known) === 'US') add(avBase(known.primary), 'USD');
+    if (tk.endsWith('.US')) add(avBase(tk.slice(0, -3)), 'USD');
+    else if (tk.endsWith('.DE')) add(`${avBase(tk.slice(0, -3))}.DEX`, 'EUR');
+    else if (tk.endsWith('.UK') || tk.endsWith('.L')) {
+      const base = tk.replace(/\.(UK|L)$/, '');
+      add(`${avBase(base)}.LON`, LON_USD_ETFS.includes(base) ? 'USD' : 'GBX');
+    } else if (!tk.includes('.') || /^[A-Z0-9]+\.[A-Z]$/.test(tk)) {
+      // Trading 212 tickers carry no exchange; the export tells the currency and the ISIN.
+      const cur = m.currency;
+      // The same ISIN bought in USD elsewhere in the portfolio is the US listing of this share.
+      const peer = m.isin
+        ? Object.entries(meta || {}).find(([k, v]) => k !== tk && v && v.isin === m.isin && v.currency === 'USD' && !/\.[A-Z]{2,}$/.test(k))
+        : null;
+      if (cur === 'USD') {
+        // Irish/Luxembourg funds and GDRs in USD at Trading 212 trade in London.
+        if (/^(IE|LU|GB|JE|XS)/.test(m.isin || '') || /\bGDR\b/i.test(m.name || '')) add(`${avBase(tk)}.LON`, 'USD');
+        add(avBase(tk), 'USD');
+      } else if (cur === 'GBX' || cur === 'GBP') add(`${avBase(tk)}.LON`, cur);
+      else {
+        if (peer && /^US/.test(m.isin || '')) add(avBase(peer[0]), 'USD');
+        add(`${avBase(tk)}.DEX`, 'EUR');
+        if (peer) add(avBase(peer[0]), 'USD');
+        if (!cur) add(avBase(tk), 'USD');
+      }
+    }
+    // Last resort for other exchanges (ASML.NL…): the US listing / ADR with the same symbol.
+    // A different company with that symbol is rejected later by the price check.
+    if (!tk.endsWith('.US') && /\.[A-Z]{2,}$/.test(tk)) add(avBase(tk.replace(/\.[A-Z]{2,}$/, '')), 'USD');
+    return out;
+  }
+
+  /** Reads one Alpha Vantage time-series answer: { pts: [[date, close, adjClose]], last } or { error }. */
+  function parseAvSeries(json) {
+    if (!json || typeof json !== 'object') return { error: 'invalid' };
+    const msg = String(json['Error Message'] || json.Note || json.Information || '');
+    if (msg) {
+      if (/apikey|api key is invalid/i.test(msg) && !/rate limit|per day/i.test(msg)) return { error: 'badkey', message: msg };
+      if (/per second|per minute|sparingly|spreading out|burst/i.test(msg)) return { error: 'burst', message: msg };
+      if (/rate limit|requests per day|per day/i.test(msg)) return { error: 'limit', message: msg };
+      if (/this is a premium endpoint/i.test(msg)) return { error: 'premium', message: msg };
+      if (/invalid api call/i.test(msg)) return { error: 'invalid', message: msg };
+      return { error: 'unknown', message: msg };
+    }
+    const key = Object.keys(json).find((k) => /time series/i.test(k));
+    const rows = key ? json[key] : null;
+    if (!rows || typeof rows !== 'object') return { error: 'invalid' };
+    const pts = [];
+    for (const [d, row] of Object.entries(rows)) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !row) continue;
+      const close = Number(row['4. close']);
+      const adj = Number(row['5. adjusted close']);
+      if (close > 0) pts.push([d, close, adj > 0 ? adj : close]);
+    }
+    pts.sort((a, b) => a[0].localeCompare(b[0]));
+    if (!pts.length) return { error: 'empty' };
+    return { pts, last: pts[pts.length - 1][0] };
+  }
+
+  /**
+   * Guards against a symbol that exists but is another security (e.g. a US fund with the
+   * same ticker as a UCITS fund): its EUR price on the user's own trade dates must be
+   * within ±30 % of the trade prices for at least half of the trades, otherwise the series is rejected.
+   * Returns { ok, ratio, checked }.
+   */
+  function avPlausible(pts, cur, trades, eurPer) {
+    const useful = (trades || []).filter((t) => (t.type === 'BUY' || t.type === 'SELL') && t.priceEur > 0 && t.date);
+    if (!useful.length || !pts || !pts.length) return { ok: true, ratio: null, checked: 0 };
+    const fxCur = cur === 'GBX' ? 'GBP' : cur;
+    const div = cur === 'GBX' ? 100 : 1;
+    const splits = avSplits(pts);
+    const ratios = [];
+    let noFx = 0;
+    for (const t of useful.slice(-12)) {
+      // first weekly close on/after the trade date (weekly rows are dated at the week's end)
+      const p = pts.find((x) => x[0] >= t.date);
+      if (!p || daysBetween(t.date, p[0]) > 7) continue;
+      const fx = fxCur === 'EUR' ? 1 : eurPer(fxCur, p[0]);
+      if (!(fx > 0)) {
+        noFx++;
+        continue;
+      }
+      // A broker that restates old trades after a split shows them in today's units.
+      const raw = ((p[1] / div) * fx) / t.priceEur;
+      const adj = raw / splits.filter((s) => s.date > p[0]).reduce((f, s) => f * s.ratio, 1);
+      ratios.push(Math.abs(Math.log(adj)) < Math.abs(Math.log(raw)) ? adj : raw);
+    }
+    // Trades exist but no rate to compare them: cannot verify now (try again later).
+    if (!ratios.length) return noFx ? { ok: false, unverified: true, ratio: null, checked: 0 } : { ok: false, ratio: null, checked: 0 };
+    ratios.sort((a, b) => a - b);
+    const med = ratios[Math.floor(ratios.length / 2)];
+    // At least half of the trades must match: a free promo share bought for 0.01 € must not
+    // block the right symbol, while another security matches (almost) none of them.
+    const inBand = ratios.filter((r) => r > 0.7 && r < 1.43).length;
+    return { ok: inBand * 2 >= ratios.length, ratio: round(med, 3), checked: ratios.length };
+  }
+
+  /**
+   * Splits found in a weekly adjusted series: the raw/adjusted ratio only changes on corporate
+   * actions, so a jump of 1.5x or more between two weeks is a split (ratio = shares per old share).
+   * Returns [{ date: first week after the split, ratio }]; none when the series has no adjusted close.
+   */
+  function avSplits(pts) {
+    const out = [];
+    for (let i = 1; i < (pts || []).length; i++) {
+      const [, c0, a0] = pts[i - 1];
+      const [d1, c1, a1] = pts[i];
+      if (!(a0 > 0 && a1 > 0 && c0 > 0 && c1 > 0)) continue;
+      const k = (c0 / a0) / (c1 / a1);
+      if (k < 1.5 && k > 1 / 1.5) continue;
+      const nice = k >= 1 ? Math.round(k) : 1 / Math.round(1 / k);
+      out.push({ date: d1, ratio: Math.abs(k / nice - 1) < 0.05 ? nice : round(k, 4) });
+    }
+    return out;
+  }
+
+  /** Picks the best SYMBOL_SEARCH match for a ticker: exact symbol first, then the expected currency. */
+  function pickAvSearch(json, ticker, meta) {
+    const list = json && Array.isArray(json.bestMatches) ? json.bestMatches : [];
+    const tk = cleanTicker(ticker).replace(/\.[A-Z]{2,}$/, '');
+    const want = (meta && meta[cleanTicker(ticker)] && meta[cleanTicker(ticker)].currency) || 'EUR';
+    const scored = list
+      .map((r) => ({ sym: cleanAvSymbol(r['1. symbol']), cur: String(r['8. currency'] || '').toUpperCase(), score: Number(r['9. matchScore']) || 0 }))
+      .filter((r) => r.sym && AV_CURRENCIES.includes(r.cur === 'GBP' && /\.LON$/.test(r.sym) ? 'GBX' : r.cur))
+      .map((r) => ({ ...r, cur: r.cur === 'GBP' && /\.LON$/.test(r.sym) ? 'GBX' : r.cur }))
+      .map((r) => ({ ...r, rank: (r.sym.split('.')[0] === avBase(tk) ? 2 : 0) + (r.cur === want ? 1 : 0) + r.score }));
+    scored.sort((a, b) => b.rank - a.rank);
+    // A weak match costs one request at most: the price check rejects another security.
+    return scored.length && scored[0].rank >= 0.6 ? { sym: scored[0].sym, cur: scored[0].cur } : null;
+  }
+
+  /**
+   * Wide EUR price history (same shape as parseHistory) from per-symbol weekly closes.
+   * Raw closes are put into today's share units with the portfolio's own split records,
+   * exactly like twrSeries expresses quantities; the benchmark uses the adjusted close.
+   *   links: { ticker: symbol }, series: { symbol: { cur, pts } }, benchSym,
+   *   splits: [{ ticker, date, ratio }], eurPer(currency, date) -> EUR per unit, from: ISO date
+   */
+  function buildAvHistory({ links, series, benchSym, splits, eurPer, from }) {
+    const start = addDays(from, -21);
+    const dateSet = new Set();
+    const convert = (sym, useAdj, factorFor) => {
+      const s = series[sym];
+      if (!s || !Array.isArray(s.pts)) return null;
+      const factor = factorFor(s);
+      const cur = s.cur === 'GBX' ? 'GBP' : s.cur;
+      const div = s.cur === 'GBX' ? 100 : 1;
+      const out = new Map();
+      for (const [d, close, adj] of s.pts) {
+        if (d < start) continue;
+        const fx = cur === 'EUR' ? 1 : eurPer(cur, d);
+        if (!(fx > 0)) continue;
+        const px = ((useAdj ? adj : close) / div) * fx / factor(d);
+        if (px > 0) {
+          out.set(d, round(px, 6));
+          dateSet.add(d);
+        }
+      }
+      return out.size ? out : null;
+    };
+    const cols = {};
+    for (const [tk, sym] of Object.entries(links)) {
+      const own = (splits || []).filter((s) => cleanTicker(s.ticker) === tk && s.ratio > 0);
+      const seen = new Set();
+      const uniq = own.filter((s) => {
+        const k = `${s.date}|${s.ratio}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      // Prices in today's share units: splits seen in the series itself (works for brokers that
+      // restate old trades, e.g. XTB); without an adjusted close, the user's own split records.
+      const col = convert(sym, false, (s) => {
+        const hasAdj = s.pts.some((p) => Math.abs(p[2] - p[1]) > 1e-9);
+        const list = hasAdj ? avSplits(s.pts) : uniq;
+        return (d) => list.filter((x) => x.date > d).reduce((f, x) => f * x.ratio, 1);
+      });
+      if (col) cols[tk] = col;
+    }
+    if (benchSym) {
+      const col = convert(benchSym, true, () => () => 1);
+      if (col) cols[BENCH_KEY] = col;
+    }
+    const dates = Array.from(dateSet).sort();
+    if (!dates.length) return null;
+    // Weekly closes of different exchanges can fall on different days (holidays):
+    // carry the last close forward for up to three weeks so the columns line up.
+    const out = {};
+    for (const [k, col] of Object.entries(cols)) {
+      let last = null;
+      let lastD = '';
+      out[k] = dates.map((d) => {
+        if (col.has(d)) {
+          last = col.get(d);
+          lastD = d;
+          return last;
+        }
+        return last !== null && daysBetween(lastD, d) <= 21 ? last : null;
+      });
+    }
+    return { dates, series: out };
+  }
+
   root.FT = root.FT || {};
   root.FT.engine = {
     EPS,
@@ -1665,6 +1965,8 @@
     countryOf,
     currencyOf,
     assetTypeOf,
+    sectorOf,
+    instrumentOf,
     tickerPerformance,
     securitiesTax,
     simulateSale,
@@ -1679,5 +1981,14 @@
     cleanMapping,
     googleFormula,
     GOOGLE_CURRENCIES,
+    avCandidates,
+    parseAvSeries,
+    pickAvSearch,
+    avPlausible,
+    avSplits,
+    buildAvHistory,
+    LON_USD_ETFS,
+    cleanAvSymbol,
+    AV_CURRENCIES,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

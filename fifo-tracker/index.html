@@ -19,13 +19,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=9" />
+  <link rel="stylesheet" href="styles.css?v=18" />
 
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-  <script defer src="i18n.js?v=9"></script>
-  <script defer src="engine.js?v=9"></script>
-  <script defer src="demo.js?v=9"></script>
-  <script defer src="app.js?v=9"></script>
+  <script defer src="i18n.js?v=18"></script>
+  <script defer src="instruments.js?v=18"></script>
+  <script defer src="engine.js?v=18"></script>
+  <script defer src="demo.js?v=18"></script>
+  <script defer src="app.js?v=18"></script>
 </head>
 <body>
   <header class="topbar">
@@ -560,6 +561,11 @@
                 <button type="button" class="btn btn-danger btn-sm" data-action="delete-broker" data-broker="T212" id="delT212"></button>
                 <button type="button" class="btn btn-danger btn-sm" data-action="reset" data-i18n="data.reset"></button>
               </div>
+              <div id="removedBox" class="removed-box" hidden>
+                <h3 class="mini-title spaced" data-i18n="pos.removedTitle"></h3>
+                <p class="help" data-i18n="pos.removedHelp"></p>
+                <ul class="removed-list" id="removedList"></ul>
+              </div>
             </div>
           </article>
 
@@ -642,6 +648,51 @@
           <h2 data-i18n="prices.title"></h2>
           <p class="muted" data-i18n="prices.text"></p>
         </article>
+        <article class="card" id="avCard">
+          <header class="card-head wrap-head">
+            <div>
+              <h3 data-i18n="av.title"></h3>
+              <p class="muted" data-i18n="av.text"></p>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" data-action="av-sync" data-i18n="av.sync"></button>
+          </header>
+          <ol class="howto">
+            <li><span data-i18n="av.step1"></span> <a href="https://www.alphavantage.co/support/#api-key" target="_blank" rel="noopener noreferrer">alphavantage.co/support/#api-key</a></li>
+            <li data-i18n="av.step2"></li>
+          </ol>
+          <div class="url-row">
+            <input type="password" class="input mono" id="avKey" autocomplete="off" spellcheck="false" data-i18n-aria="av.keyLabel" />
+            <button type="button" class="btn btn-primary" data-action="av-save" data-i18n="av.save"></button>
+            <button type="button" class="btn btn-ghost" id="avClear" data-action="av-clear" data-i18n="av.clear" hidden></button>
+          </div>
+          <p class="status-line" id="avStatus"></p>
+          <p class="status-line on" id="avProgress" hidden></p>
+          <div class="filters av-bench-row">
+            <label class="inline-label">
+              <span data-i18n="av.bench"></span>
+              <input type="text" class="input input-sm mono upper" id="avBench" data-change="av-bench" autocomplete="off" />
+            </label>
+            <span class="help" id="avBenchWarn" data-i18n="av.benchBad" hidden></span>
+          </div>
+          <details class="av-details">
+            <summary data-i18n="av.symbols"></summary>
+            <p class="help" data-i18n="av.symbolsHelp"></p>
+            <div class="table-wrap bordered">
+              <table class="rt compact">
+                <thead>
+                  <tr>
+                    <th data-i18n="col.ticker"></th>
+                    <th data-i18n="av.colSymbol"></th>
+                    <th data-i18n="prices.colCurrency"></th>
+                    <th data-i18n="av.colStatus"></th>
+                  </tr>
+                </thead>
+                <tbody id="avBody"></tbody>
+              </table>
+            </div>
+          </details>
+          <p class="help" data-i18n="av.privacy"></p>
+        </article>
         <article class="card">
           <header class="card-head wrap-head">
             <div>
@@ -682,7 +733,7 @@
           </div>
           <p class="status-line" id="gsheetStatus"></p>
         </article>
-        <article class="card" id="historyCard">
+        <article class="card" id="historyCard" hidden>
           <header class="card-head wrap-head">
             <div>
               <span class="step-tag">3</span>

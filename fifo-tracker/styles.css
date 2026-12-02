@@ -620,3 +620,20 @@ main.wrap { display: flex; flex-direction: column; gap: 18px; padding-top: 22px;
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* Alpha Vantage prices */
+.av-st { font-size: 0.82rem; color: var(--ink-3); white-space: nowrap; }
+.av-st.ok { color: var(--gain); }
+.av-st.bad { color: var(--warn); }
+.av-bench-row { margin: 0.5rem 0 0.25rem; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.av-details { margin-top: 0.75rem; }
+.av-details > summary { cursor: pointer; font-weight: 600; padding: 0.35rem 0; }
+.av-details .table-wrap { margin-top: 0.5rem; }
+
+/* Removing a position */
+.lot-actions { display: flex; justify-content: flex-end; padding: 0.5rem 0.25rem 0.25rem; }
+.danger-text { color: var(--loss); }
+.danger-text:hover { background: var(--loss-soft); }
+.removed-list { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
+.removed-list li { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.removed-list .sub { display: block; }

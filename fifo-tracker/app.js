@@ -27,7 +27,7 @@
     papa: { url: 'https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js', global: 'Papa' },
   };
   const BROKER_NAMES = { XTB: 'XTB', T212: 'Trading 212' };
-  const PRICE_SOURCES = ['xtb', 'manual', 'google', 'trade'];
+  const PRICE_SOURCES = ['xtb', 'manual', 'google', 'trade', 'av'];
   const SECTORS = ['', 'tech', 'comm', 'cdisc', 'cstap', 'fin', 'health', 'ind', 'energy', 'mat', 'util', 're', 'etfBroad', 'etfOther', 'crypto', 'other'];
   const CAT_COLORS = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#0ca30c', '#9085e9', '#e66767'];
   const TABS = ['overview', 'performance', 'lots', 'tax', 'dividends', 'data', 'prices'];
@@ -49,6 +49,8 @@
     history: null,
     historySync: '',
     xtbSnapshots: {},
+    av: { map: {}, links: {}, series: {}, bad: {}, fail: {}, bench: 'VWCE.DEX' },
+    removed: {},
     settings: { divTaxRate: 7, healthRate: 15, historyUrl: '', benchSymbol: 'ETR:VWCE' },
     demo: false,
   });
@@ -301,8 +303,27 @@
     d.history = normalizeHistory(input.history);
     d.historySync = typeof input.historySync === 'string' ? input.historySync : '';
     d.xtbSnapshots = isPlainObject(input.xtbSnapshots) ? input.xtbSnapshots : {};
+    d.av = normalizeAv(input.av);
+    d.removed = normalizeRemoved(input.removed);
     d.demo = Boolean(input.demo);
     return d;
+  }
+
+  // Positions the user removed by hand: their records are kept here so they can be restored.
+  function normalizeRemoved(r) {
+    const out = {};
+    if (!isPlainObject(r)) return out;
+    for (const [k, v] of Object.entries(r)) {
+      const tk = E.cleanTicker(k);
+      if (!tk || !isPlainObject(v)) continue;
+      out[tk] = {
+        at: isIsoDate(v.at) ? v.at.slice(0, 10) : '',
+        txs: Array.isArray(v.txs) ? v.txs.map(normalizeTx).filter(Boolean) : [],
+        divs: Array.isArray(v.divs) ? v.divs.map(normalizeDiv).filter(Boolean) : [],
+        price: v.price ? normalizePrices({ [tk]: v.price })[tk] || null : null,
+      };
+    }
+    return out;
   }
 
   function normalizeHistory(h) {
@@ -314,7 +335,7 @@
       const key = k === E.BENCH_KEY ? k : E.cleanTicker(k);
       series[key] = arr.map((v) => (Number(v) > 0 ? Number(v) : null));
     }
-    return { dates: h.dates.map((x) => x.slice(0, 10)), series, source: h.source === 'demo' ? 'demo' : 'sheet' };
+    return { dates: h.dates.map((x) => x.slice(0, 10)), series, source: ['demo', 'av'].includes(h.source) ? h.source : 'sheet' };
   }
 
   function load() {
@@ -452,7 +473,7 @@
     $('#app').hidden = empty && !showAppWhenEmpty;
     $('#demoBanner').hidden = !data.demo;
     $('#demoBannerText').textContent = t(mode === 'demo' ? 'demo.public' : 'demo.banner');
-    $('#refreshBtn').hidden = isReadonly() || (!data.googleSheetUrl && !data.settings.historyUrl);
+    $('#refreshBtn').hidden = isReadonly() || mode === 'demo' || (!data.googleSheetUrl && !data.settings.historyUrl && !avKey());
     $('#installBtn').hidden = mode !== 'full' || !deferredInstall;
     const prof = activeProfile();
     $('#profileBanner').hidden = !isReadonly();
@@ -539,7 +560,7 @@
       return;
     }
     const share = calc.summary.totalValue > 0 ? (sum(stale, (p) => p.marketValue) / calc.summary.totalValue) * 100 : 0;
-    $('#priceWarnText').textContent = t('warn.prices', { n: stale.length, all: calc.positions.length, pct: fmtPct1(share) });
+    $('#priceWarnText').textContent = t(avKey() ? 'warn.pricesAv' : 'warn.prices', { n: stale.length, all: calc.positions.length, pct: fmtPct1(share) });
     warn.hidden = false;
   }
 
@@ -843,7 +864,7 @@
               ${plCell(t('col.pl'), p.unrealized, p.unrealizedPct)}
               <td class="num" data-label="${L('col.weight')}">${esc(fmtPct(p.weightPct))}</td>
               <td class="num" data-label="${L('col.exempt')}"><span class="${exemptCls} strong">${esc(fmtPct(p.taxFreePct))}</span></td>
-            </tr>${open ? lotDetailRow(lots) : ''}`;
+            </tr>${open ? lotDetailRow(lots, p.ticker) : ''}`;
         })
         .join('')
       : emptyRow(9, 'lots.empty');
@@ -852,7 +873,7 @@
   }
 
   // Every purchase (same-day buys at one broker form one lot) of one position.
-  function lotDetailRow(lots) {
+  function lotDetailRow(lots, ticker) {
     const L = (k) => esc(t(k));
     const rows = lots.map((l) => {
       const progress = Math.min(100, Math.round((l.daysHeld / 366) * 100));
@@ -873,7 +894,8 @@
     }).join('');
     return `<tr class="lot-detail"><td colspan="9"><div class="lots-grid"><div class="lot lot-head" aria-hidden="true">
       <div>${L('col.bought')}</div><div>${L('col.qty')}</div><div>${L('col.costShare')}</div><div>${L('pos.invested')}</div><div>${L('col.value')}</div><div>${L('col.pl')}</div><div>${L('col.held')}</div><div>${L('col.status')}</div>
-      </div>${rows}</div></td></tr>`;
+      </div>${rows}</div>
+      <div class="lot-actions full-only own-only"><button type="button" class="btn btn-ghost btn-xs danger-text" data-action="delete-pos" data-ticker="${esc(ticker)}">${L('pos.remove')}</button></div></td></tr>`;
   }
 
   function splitBar(parts, total) {
@@ -913,6 +935,9 @@
     return out;
   }
 
+  // The benchmark symbol of whichever source built the history.
+  const benchLabel = () => (data.history && data.history.source === 'av' ? data.av.bench : data.settings.benchSymbol);
+
   function renderPerformance() {
     renderTickers();
     const tw = calc.twr;
@@ -946,7 +971,7 @@
       stat(t('perf.total'), pctOrDash(total), pa === null ? t('perf.since', { date: fmtDate(first) }) : t('perf.pa', { v: pctOrDash(pa) }), total),
       stat(t('perf.ytd'), pctOrDash(ytd), hasBench ? t('perf.vsBench', { v: pctOrDash(benchYtd) }) : '', ytd),
       stat(t('perf.y1'), pctOrDash(y1), t('perf.y1Sub'), y1),
-      stat(t('perf.bench'), pctOrDash(benchTotal), t('perf.benchSub', { s: data.settings.benchSymbol }), benchTotal),
+      stat(t('perf.bench'), pctOrDash(benchTotal), t('perf.benchSub', { s: benchLabel() }), benchTotal),
       stat(t('perf.dd'), pctOrDash(tw.maxDrawdown, false), t('perf.ddSub'), tw.maxDrawdown < -0.0001 ? -1 : 0),
       stat(t('perf.xirr'), calc.irr === null ? '—' : pctOrDash(calc.irr), t('perf.xirrSub'), calc.irr),
     ].join('');
@@ -987,7 +1012,7 @@
     });
 
     const twrSets = [lineDs(t('perf.portfolio'), view.map((p) => E.round((p.index - 1) * 100, 2)), cssVar('--series-1'))];
-    if (hasBench) twrSets.push(lineDs(`${t('perf.benchmark')} (${data.settings.benchSymbol})`, view.map((p) => (p.benchIndex > 0 ? E.round((p.benchIndex - 1) * 100, 2) : null)), cssVar('--series-2')));
+    if (hasBench) twrSets.push(lineDs(`${t('perf.benchmark')} (${benchLabel()})`, view.map((p) => (p.benchIndex > 0 ? E.round((p.benchIndex - 1) * 100, 2) : null)), cssVar('--series-2')));
     makeChart('chartTwr', { type: 'line', data: { labels, datasets: twrSets }, options: lineOptions((v) => fmtPct(v, true), (v) => `${Math.round(v)}${pctSuffix()}`) });
 
     makeChart('chartValue', {
@@ -1017,7 +1042,7 @@
       .join('');
     $('#perfSource').textContent = data.history && data.history.source === 'demo'
       ? t('perf.sourceDemo')
-      : t('perf.sourceSheet', { from: fmtDate(data.history.dates[0]), to: fmtDate(data.history.dates[data.history.dates.length - 1]), when: data.historySync ? fmtDate(data.historySync) : '—' });
+      : t(data.history.source === 'av' ? 'perf.sourceAv' : 'perf.sourceSheet', { from: fmtDate(data.history.dates[0]), to: fmtDate(data.history.dates[data.history.dates.length - 1]), when: data.historySync ? fmtDate(data.historySync) : '—' });
   }
 
   async function fetchHistory(silent) {
@@ -1088,13 +1113,542 @@
   }
 
   async function refreshAll() {
+    if (avKey()) avSync(true);
     if (!data.googleSheetUrl && !data.settings.historyUrl) {
+      if (avKey()) return;
       switchTab('prices');
       toast(t('prices.enterUrl'), 'info');
       return;
     }
     if (data.googleSheetUrl) await fetchSheetPrices();
     if (data.settings.historyUrl) await fetchHistory(false);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Automatic prices and price history from Alpha Vantage (free API key).
+  // The key stays on this device (never in backups or shared files). The free plan
+  // allows 25 requests a day, so work is queued: open positions first, then the
+  // benchmark, then old positions; whatever is left continues the next day.
+  // ---------------------------------------------------------------------------
+
+  const AV_KEY_STORE = 'fifo-tracker:avkey';
+  const AV_QUOTA_STORE = 'fifo-tracker:avquota';
+  const AV_FN_STORE = 'fifo-tracker:avfn';
+  const AV_DAILY = 25;
+  const AV_GAP_MS = 13000; // free plan: at most 5 requests a minute
+  const AV_BAD_RETRY_DAYS = 7;
+  // Errors that end today's run (nothing is remembered about the symbol).
+  const AV_HARD_STOP = ['limit', 'badkey', 'stopped', 'network', 'http', 'burst', 'premium', 'nofx'];
+  // Answers that prove a symbol is wrong: remembered so it is not tried again.
+  const AV_WRONG = ['mismatch', 'invalid', 'empty'];
+  const AV_FAIL_BACKOFF_DAYS = 3;
+  const avState = { busy: false, done: 0, planned: 0, note: '', lastCall: 0, stop: false, external: false, benchBad: '' };
+
+  const avKey = () => (safeGet(AV_KEY_STORE) || '').trim();
+  const avActive = () => mode === 'full' && !isReadonly() && !data.demo && Boolean(avKey());
+
+  function avQuota() {
+    const day = new Date().toISOString().slice(0, 10); // the provider counts days in UTC
+    try {
+      const q = JSON.parse(safeGet(AV_QUOTA_STORE) || '{}');
+      return q.day === day ? { day, n: Number(q.n) || 0 } : { day, n: 0 };
+    } catch (e) {
+      return { day, n: 0 };
+    }
+  }
+  function avSetQuota(n) {
+    safeSet(AV_QUOTA_STORE, JSON.stringify({ day: avQuota().day, n }));
+  }
+
+  function normalizeAv(av) {
+    const out = { map: {}, links: {}, series: {}, bad: {}, fail: {}, bench: 'VWCE.DEX' };
+    if (!isPlainObject(av)) return out;
+    const cur = (c) => (E.AV_CURRENCIES.includes(c) ? c : 'EUR');
+    if (isPlainObject(av.map)) {
+      for (const [k, v] of Object.entries(av.map)) {
+        const sym = E.cleanAvSymbol(v && v.sym);
+        if (sym) out.map[E.cleanTicker(k)] = { sym, cur: cur(v.cur) };
+      }
+    }
+    if (isPlainObject(av.links)) {
+      for (const [k, v] of Object.entries(av.links)) {
+        const sym = E.cleanAvSymbol(v && v.sym);
+        if (sym) out.links[E.cleanTicker(k)] = { sym, cur: cur(v.cur), how: ['guess', 'search', 'manual'].includes(v.how) ? v.how : 'guess' };
+      }
+    }
+    if (isPlainObject(av.series)) {
+      for (const [k, v] of Object.entries(av.series)) {
+        const sym = E.cleanAvSymbol(k);
+        if (!sym || !v || !Array.isArray(v.pts)) continue;
+        const pts = v.pts.filter((p) => Array.isArray(p) && isIsoDate(p[0]) && Number(p[1]) > 0)
+          .map((p) => [p[0].slice(0, 10), Number(p[1]), Number(p[2]) > 0 ? Number(p[2]) : Number(p[1])]);
+        if (pts.length) out.series[sym] = { cur: cur(v.cur), pts, at: isIsoDate(v.at) ? v.at.slice(0, 10) : '', from: isIsoDate(v.from) ? v.from.slice(0, 10) : '' };
+      }
+    }
+    if (isPlainObject(av.bad)) {
+      for (const [k, v] of Object.entries(av.bad)) {
+        if (v && isIsoDate(v.at)) out.bad[E.cleanTicker(k)] = { at: v.at.slice(0, 10), tried: Array.isArray(v.tried) ? v.tried.map(E.cleanAvSymbol).filter(Boolean).slice(0, 12) : [] };
+      }
+    }
+    if (isPlainObject(av.fail)) {
+      for (const [k, v] of Object.entries(av.fail)) {
+        const sym = E.cleanAvSymbol(k);
+        if (sym && isIsoDate(v)) out.fail[sym] = v.slice(0, 10);
+      }
+    }
+    if (typeof av.bench === 'string' && E.cleanAvSymbol(av.bench)) out.bench = E.cleanAvSymbol(av.bench);
+    return out;
+  }
+
+  // Tickers that need prices: everything ever traded (the TWR covers closed positions too).
+  function avTickers() {
+    const last = {};
+    for (const tx of data.transactions) {
+      if (tx.type !== 'BUY' && tx.type !== 'SELL') continue;
+      const tk = E.cleanTicker(tx.ticker);
+      if (!last[tk] || tx.date > last[tk]) last[tk] = tx.date;
+    }
+    const open = new Set(calc.positions.map((p) => p.ticker));
+    return Object.keys(last).sort().map((tk) => ({ tk, open: open.has(tk), lastTrade: last[tk] }));
+  }
+
+  function avTrades(tk) {
+    return data.transactions
+      .filter((tx) => E.cleanTicker(tx.ticker) === tk)
+      .slice()
+      .sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? -1 : 1));
+  }
+
+  const avWait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // One request within the daily allowance; returns the parsed JSON or { error }.
+  async function avCall(params) {
+    const key = avKey();
+    if (!key) return { error: 'badkey' };
+    if (avQuota().n >= AV_DAILY) return { error: 'limit' };
+    const wait = avState.lastCall + AV_GAP_MS - Date.now();
+    if (wait > 0) await avWait(wait);
+    if (avState.stop) return { error: 'stopped' };
+    avState.lastCall = Date.now();
+    avSetQuota(avQuota().n + 1);
+    const qs = new URLSearchParams({ ...params, apikey: key });
+    try {
+      const res = await fetch(`https://www.alphavantage.co/query?${qs}`, { cache: 'no-store' });
+      if (!res.ok) return { error: 'http', message: `HTTP ${res.status}` };
+      return await res.json();
+    } catch (err) {
+      return { error: 'network', message: err.message };
+    }
+  }
+
+  // Weekly closes for one symbol (raw close + adjusted close).
+  async function avSeries(sym) {
+    const fn = safeGet(AV_FN_STORE) || 'TIME_SERIES_WEEKLY_ADJUSTED';
+    let json = await avCall({ function: fn, symbol: sym });
+    if (json.error) return json;
+    let res = E.parseAvSeries(json);
+    if (res.error === 'burst') {
+      await avWait(65000);
+      json = await avCall({ function: fn, symbol: sym });
+      if (json.error) return json;
+      res = E.parseAvSeries(json);
+    }
+    if (res.error === 'premium' && fn !== 'TIME_SERIES_WEEKLY') {
+      safeSet(AV_FN_STORE, 'TIME_SERIES_WEEKLY');
+      return avSeries(sym);
+    }
+    return res;
+  }
+
+  function avStoreSeries(sym, cur, res) {
+    const first = data.transactions.reduce((m, tx) => (tx.date < m ? tx.date : m), E.localTodayIso());
+    const from = E.addDays(first, -35);
+    data.av.series[sym] = { cur, pts: res.pts.filter((p) => p[0] >= from), at: E.localTodayIso(), from };
+    delete data.av.fail[sym];
+  }
+
+  async function ensureFx(cur, fromIso) {
+    const c = cur === 'GBX' ? 'GBP' : cur;
+    if (c === 'EUR') return;
+    try {
+      await loadEcb(c, E.addDays(fromIso, -30), E.localTodayIso());
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  // Finds the symbol of one ticker: own symbol and guesses first, then a name search.
+  // Every guess is checked against the user's own trade prices.
+  async function avResolve(tk) {
+    const manual = data.av.map[tk];
+    const tried = new Set((data.av.bad[tk] && data.av.bad[tk].tried) || []);
+    const trades = avTrades(tk);
+    const isCached = (c) => Boolean(data.av.series[c.sym] && data.av.series[c.sym].cur === c.cur);
+    // Symbols already downloaded for another ticker cost nothing, so they are tried first.
+    const cands = manual
+      ? E.avCandidates('', {}, manual)
+      : E.avCandidates(tk, data.meta, null).filter((c) => !tried.has(c.sym))
+        .map((c, i) => ({ c, i }))
+        .sort((x, y) => Number(isCached(y.c)) - Number(isCached(x.c)) || x.i - y.i)
+        .map((x) => x.c);
+    const check = async (c, how) => {
+      const cached = data.av.series[c.sym] && data.av.series[c.sym].cur === c.cur;
+      const res = cached ? { pts: data.av.series[c.sym].pts } : await avSeries(c.sym);
+      if (res.error) return res;
+      await ensureFx(c.cur, trades.length ? trades[0].date : E.localTodayIso());
+      if (how !== 'manual') {
+        const pl = E.avPlausible(res.pts, c.cur, trades, eurPer);
+        if (pl.unverified) return { error: 'nofx' };
+        if (!pl.ok) return { error: 'mismatch' };
+      }
+      if (!cached) avStoreSeries(c.sym, c.cur, res);
+      data.av.links[tk] = { sym: c.sym, cur: c.cur, how };
+      delete data.av.bad[tk];
+      return { ok: true };
+    };
+    for (const c of cands) {
+      const r = await check(c, manual && c.sym === manual.sym ? 'manual' : 'guess');
+      if (r.ok) return r;
+      if (!AV_WRONG.includes(r.error)) return r; // temporary problem: try again next time
+      tried.add(c.sym);
+    }
+    if (!manual) {
+      const name = (data.meta[tk] && data.meta[tk].name) || tk.replace(/\.[A-Z]{2,}$/, '');
+      const json = await avCall({ function: 'SYMBOL_SEARCH', keywords: String(name).slice(0, 60) });
+      if (json.error) return json;
+      if (!Array.isArray(json.bestMatches)) {
+        const p = E.parseAvSeries(json);
+        if (AV_HARD_STOP.includes(p.error)) return p;
+      }
+      const pick = E.pickAvSearch(json, tk, data.meta);
+      if (pick && !tried.has(pick.sym)) {
+        const r = await check(pick, 'search');
+        if (r.ok) return r;
+        if (!AV_WRONG.includes(r.error)) return r;
+        tried.add(pick.sym);
+      }
+    }
+    data.av.bad[tk] = { at: E.localTodayIso(), tried: Array.from(tried) };
+    delete data.av.links[tk];
+    return { error: 'notfound' };
+  }
+
+  // Rebuilds the TWR history and the current prices from the stored weekly series.
+  // Returns false when the portfolio changed while waiting (profile switch): nothing is written.
+  async function avApply() {
+    const d = data;
+    const today = E.localTodayIso();
+    const tks = avTickers();
+    if (!tks.length) return true;
+    const first = data.transactions.reduce((m, tx) => (tx.date < m ? tx.date : m), today);
+    const links = {};
+    const curs = new Set();
+    for (const { tk } of tks) {
+      const l = data.av.links[tk];
+      if (l && data.av.series[l.sym]) {
+        links[tk] = l.sym;
+        curs.add(data.av.series[l.sym].cur);
+      }
+    }
+    const bench = data.av.series[data.av.bench];
+    if (bench) curs.add(bench.cur);
+    for (const c of curs) await ensureFx(c, first);
+    if (data !== d) return false;
+    const splits = data.transactions.filter((tx) => tx.type === 'SPLIT' && tx.ratio > 0).map((tx) => ({ ticker: tx.ticker, date: tx.date, ratio: tx.ratio }));
+    const hist = E.buildAvHistory({ links, series: data.av.series, benchSym: bench ? data.av.bench : '', splits, eurPer, from: first });
+    // A Google Sheet history that is still configured is not replaced by a partial download.
+    const sheetHistory = data.history && data.history.source === 'sheet' && data.settings.historyUrl;
+    if (hist && !sheetHistory) {
+      data.history = { ...hist, source: 'av' };
+      data.historySync = today;
+    }
+    // Current price of every open position = its latest close in EUR.
+    for (const { tk, open } of tks) {
+      if (!open || !links[tk]) continue;
+      const s = data.av.series[links[tk]];
+      const lastPt = s.pts[s.pts.length - 1];
+      const c = s.cur === 'GBX' ? 'GBP' : s.cur;
+      const fx = c === 'EUR' ? 1 : eurPer(c, lastPt[0]);
+      if (!(fx > 0)) continue;
+      const later = splits.filter((sp) => E.cleanTicker(sp.ticker) === tk && sp.date > lastPt[0]).reduce((f, sp) => f * sp.ratio, 1);
+      const eur = E.round(((lastPt[1] / (s.cur === 'GBX' ? 100 : 1)) * fx) / later, 4);
+      const curP = data.prices[tk];
+      // Never replace a newer price (a later export or a manual price); on the same day the broker's own price wins.
+      if (curP && curP.at && curP.at > lastPt[0]) continue;
+      if (curP && curP.at === lastPt[0] && (curP.src === 'xtb' || curP.src === 'manual')) continue;
+      data.prices[tk] = { eur, src: 'av', at: lastPt[0] };
+    }
+    return true;
+  }
+
+  // Builds today's work list and runs it within the daily allowance.
+  async function avSync(manual) {
+    if (!avActive()) {
+      if (manual) toast(t('av.needKey'), 'info');
+      return;
+    }
+    if (avState.busy) {
+      if (manual) toast(t('av.busy'), 'info');
+      return;
+    }
+    const profileAtStart = profiles.active;
+    const today = E.localTodayIso();
+    // On a weekend nothing new can arrive once Friday's close is in.
+    const dow = new Date().getDay();
+    const lastFriday = dow === 6 ? E.addDays(today, -1) : dow === 0 ? E.addDays(today, -2) : '';
+    const fresh = (s) => s.at >= today || (lastFriday && s.pts[s.pts.length - 1][0] >= lastFriday);
+    const value = {};
+    calc.positions.forEach((p) => { value[p.ticker] = p.marketValue; });
+    // A symbol that failed recently waits a few days (no request burnt on every open).
+    const backoff = (sym) => Boolean(data.av.fail[sym] && E.daysBetween(data.av.fail[sym], today) < AV_FAIL_BACKOFF_DAYS);
+    // Series stored before older trades were imported must be downloaded again once.
+    const firstAll = data.transactions.reduce((m, tx) => (tx.date < m ? tx.date : m), today);
+    const needFrom = E.addDays(firstAll, -35);
+
+    // Work per symbol: several tickers (AMZ, AMZN, AMZN.DE…) can share one listing = one request.
+    const openResolve = [];
+    const closedWork = [];
+    const bySym = {};
+    for (const { tk, open, lastTrade } of avTickers()) {
+      const link = data.av.links[tk];
+      const s = link ? data.av.series[link.sym] : null;
+      const bad = data.av.bad[tk];
+      if (!link || !s) {
+        // Not found recently: wait a week (or until the user types a symbol) before spending requests again.
+        if (!link && bad && E.daysBetween(bad.at, today) < AV_BAD_RETRY_DAYS) continue;
+        (open ? openResolve : closedWork).push({ kind: 'resolve', tk, value: value[tk] || 0 });
+        continue;
+      }
+      if (backoff(link.sym)) continue;
+      const w = bySym[link.sym] || (bySym[link.sym] = { kind: 'fetch', sym: link.sym, cur: link.cur, value: 0, open: false, closedStale: false, s });
+      if (s.from && needFrom < s.from) w.closedStale = true;
+      if (open) {
+        w.open = true;
+        w.value += value[tk] || 0;
+      } else if (s.pts[s.pts.length - 1][0] < lastTrade && s.at <= lastTrade) w.closedStale = true;
+    }
+    // Rotation: anything not refreshed for 2+ days goes first (oldest first), then the biggest
+    // positions. With more holdings than daily requests no price gets older than ~2 days.
+    const ageDays = (w) => (w.s.at ? E.daysBetween(w.s.at, today) : 9999);
+    const openRefresh = Object.values(bySym).filter((w) => w.open && !fresh(w.s))
+      .sort((a, b) => Number(ageDays(b) >= 2) - Number(ageDays(a) >= 2) || ageDays(b) - ageDays(a) || b.value - a.value);
+    Object.values(bySym).filter((w) => w.closedStale && (!w.open || fresh(w.s))).forEach((w) => closedWork.push(w));
+    openResolve.sort((a, b) => b.value - a.value);
+
+    // The benchmark only drives the TWR comparison: every 3 days is enough.
+    const bs = data.av.series[data.av.bench];
+    const benchDue = !bs || E.daysBetween(bs.at || '2000-01-01', today) >= 3 || (bs.from && needFrom < bs.from);
+    const benchTask = benchDue && !backoff(data.av.bench)
+      ? [{ kind: 'fetch', sym: data.av.bench, cur: avBenchCur(data.av.bench), bench: true }]
+      : [];
+    // Daily allowance: today's prices of the biggest positions first, but keep a few requests
+    // for loading the history of sold positions until that is complete.
+    const left = Math.max(0, AV_DAILY - avQuota().n);
+    const reserve = closedWork.length ? Math.min(8, closedWork.length) : 0;
+    const firstOpen = Math.max(0, left - openResolve.length - reserve - benchTask.length);
+    const tasks = [
+      ...openResolve,
+      ...openRefresh.slice(0, firstOpen),
+      ...benchTask,
+      ...closedWork,
+      ...openRefresh.slice(firstOpen),
+    ];
+
+    if (!tasks.length) {
+      if (!(await avApply()) || profiles.active !== profileAtStart) return;
+      save();
+      refresh();
+      if (manual) toast(t('av.upToDate'), 'success');
+      return;
+    }
+    if (avQuota().n >= AV_DAILY) {
+      avState.note = t('av.quotaOut', { n: tasks.length });
+      renderPrices();
+      if (manual) toast(avState.note, 'info');
+      return;
+    }
+
+    avState.busy = true;
+    avState.stop = false;
+    avState.external = false;
+    avState.done = 0;
+    avState.planned = tasks.length;
+    avState.note = '';
+    renderPrices();
+    $('#refreshIcon').classList.add('spin');
+    let stopReason = '';
+    let changed = 0;
+    try {
+      for (const task of tasks) {
+        if (profiles.active !== profileAtStart) { stopReason = 'stopped'; break; }
+        if (avState.stop) { stopReason = 'stopped'; break; }
+        let r;
+        const already = task.kind === 'fetch' ? data.av.series[task.sym] : null;
+        if (already && already.at >= today && !(already.from && needFrom < already.from)) {
+          // Fetched earlier in this run (e.g. the benchmark is also a holding).
+          avState.done++;
+          continue;
+        }
+        if (task.kind === 'resolve') r = await avResolve(task.tk);
+        else {
+          const res = await avSeries(task.sym);
+          if (!res.error) {
+            avStoreSeries(task.sym, task.cur, res);
+            r = { ok: true };
+          } else {
+            r = res;
+            if (!AV_HARD_STOP.includes(res.error)) data.av.fail[task.sym] = today;
+          }
+          if (task.bench && (res.error === 'invalid' || res.error === 'empty')) avState.benchBad = task.sym;
+        }
+        if (profiles.active !== profileAtStart) { stopReason = 'stopped'; break; }
+        avState.done++;
+        if (r.ok) changed++;
+        if (AV_HARD_STOP.includes(r.error)) { stopReason = r.error; break; }
+        if (avState.external) { stopReason = 'stopped'; break; }
+        if (r.ok) {
+          if (!(await avApply())) { stopReason = 'stopped'; break; }
+          save();
+          refresh();
+        } else {
+          save();
+          renderAvProgress();
+        }
+      }
+    } finally {
+      avState.busy = false;
+      $('#refreshIcon').classList.remove('spin');
+    }
+    if (profiles.active !== profileAtStart) return;
+    if (avState.external) {
+      // Another window saved newer data: do not overwrite it with this window's copy.
+      avState.note = t('av.otherTab');
+      renderAvProgress();
+      toast(t('av.otherTab'), 'warning');
+      return;
+    }
+    if (stopReason === 'limit') avSetQuota(AV_DAILY);
+    if (!(await avApply())) return;
+    save();
+    refresh();
+    const remaining = Math.max(0, avState.planned - avState.done);
+    if (stopReason === 'badkey') toast(t('av.badKey'), 'error');
+    else if (stopReason === 'network' || stopReason === 'http') toast(t('av.network'), 'error');
+    if (remaining > 0 && stopReason !== 'badkey') avState.note = t('av.continues', { n: remaining });
+    if (manual && !['badkey', 'network', 'http'].includes(stopReason)) {
+      toast(remaining > 0 ? t('av.partial', { n: changed, r: remaining }) : t('av.done', { n: changed }), remaining > 0 ? 'info' : 'success');
+    }
+    renderPrices();
+  }
+
+  function avStatusOf(tk) {
+    const l = data.av.links[tk];
+    const s = l && data.av.series[l.sym];
+    if (s) return { cls: 'ok', text: t('av.stOk', { d: fmtDate(s.pts[s.pts.length - 1][0]) }) };
+    if (data.av.bad[tk]) return { cls: 'bad', text: t('av.stBad') };
+    return { cls: '', text: t('av.stWait') };
+  }
+
+  function renderAvProgress() {
+    const el = $('#avProgress');
+    if (!el) return;
+    const text = avState.busy ? t('av.progress', { d: avState.done, n: avState.planned }) : avState.note;
+    el.hidden = !text;
+    el.textContent = text || '';
+  }
+
+  function renderAv() {
+    const keyInput = $('#avKey');
+    const has = Boolean(avKey());
+    if (document.activeElement !== keyInput) keyInput.value = '';
+    keyInput.placeholder = has ? t('av.keySaved') : t('av.keyPh');
+    $('#avClear').hidden = !has;
+    const benchInput = $('#avBench');
+    if (document.activeElement !== benchInput) benchInput.value = data.av.bench;
+    $('#avBenchWarn').hidden = avState.benchBad !== data.av.bench;
+    const tks = avTickers();
+    const okCount = (list) => list.filter(({ tk }) => data.av.links[tk] && data.av.series[data.av.links[tk].sym]).length;
+    const openTks = tks.filter((x) => x.open);
+    const st = $('#avStatus');
+    st.className = `status-line ${has ? 'on' : ''}`;
+    st.textContent = has
+      ? t('av.status', { ok: okCount(tks), all: tks.length, open: okCount(openTks), openAll: openTks.length, used: avQuota().n, max: AV_DAILY })
+      : t('av.none');
+    renderAvProgress();
+    // Open positions first: those are the ones whose price matters today.
+    const rows = tks.slice().sort((a, b) => Number(b.open) - Number(a.open) || a.tk.localeCompare(b.tk));
+    $('#avBody').innerHTML = rows.length
+      ? rows.map(({ tk, open }) => {
+        const l = data.av.links[tk];
+        const manual = data.av.map[tk];
+        const sym = (manual && manual.sym) || (l && l.sym) || '';
+        const cur = (manual && manual.cur) || (l && l.cur) || ((data.meta[tk] && data.meta[tk].currency) || 'EUR');
+        const s = avStatusOf(tk);
+        const T = esc(tk);
+        return `
+          <tr>
+            <td class="cell-head" data-label="${esc(t('col.ticker'))}"><span class="ticker">${T}</span>${open ? '' : `<span class="sub">${esc(t('av.closed'))}</span>`}</td>
+            <td data-label="${esc(t('av.colSymbol'))}"><input class="input input-sm mono upper" type="text" value="${esc(sym)}" placeholder="${esc(t('av.auto'))}" data-change="av-sym" data-ticker="${T}" aria-label="${esc(`${t('av.colSymbol')} ${tk}`)}" /></td>
+            <td data-label="${esc(t('prices.colCurrency'))}"><select class="input input-sm" data-change="av-cur" data-ticker="${T}" aria-label="${esc(`${t('prices.colCurrency')} ${tk}`)}">${E.AV_CURRENCIES.map((c) => `<option value="${c}"${cur === c ? ' selected' : ''}>${c}</option>`).join('')}</select></td>
+            <td data-label="${esc(t('av.colStatus'))}"><span class="av-st ${s.cls}">${esc(s.text)}</span></td>
+          </tr>`;
+      }).join('')
+      : emptyRow(4, 'prices.empty');
+  }
+
+  function avSaveKey() {
+    const v = $('#avKey').value.trim();
+    if (!/^[A-Za-z0-9]{8,40}$/.test(v)) {
+      toast(t('av.keyInvalid'), 'warning');
+      return;
+    }
+    safeSet(AV_KEY_STORE, v);
+    $('#avKey').value = '';
+    renderShell();
+    renderPrices();
+    toast(t('av.keyOk'), 'success');
+    avSync(true);
+  }
+
+  function avClearKey() {
+    avState.stop = true;
+    safeRemove(AV_KEY_STORE);
+    renderShell();
+    renderPrices();
+    toast(t('av.keyRemoved'), 'info');
+  }
+
+  function avSetSymbol(tk, field, value) {
+    const prev = data.av.map[tk] || {};
+    const link = data.av.links[tk] || {};
+    const next = { sym: prev.sym || link.sym || '', cur: prev.cur || link.cur || 'EUR' };
+    if (field === 'sym') next.sym = E.cleanAvSymbol(value);
+    else next.cur = E.AV_CURRENCIES.includes(value) ? value : 'EUR';
+    if (!next.sym) delete data.av.map[tk];
+    else data.av.map[tk] = next;
+    // A changed symbol is looked up again on the next sync.
+    delete data.av.links[tk];
+    delete data.av.bad[tk];
+    save();
+    renderPrices();
+  }
+
+  // Currency of the benchmark: Xetra/Frankfurt/Paris/Amsterdam in EUR, London in GBX, plain US symbols in USD.
+  function avBenchCur(sym) {
+    const link = Object.values(data.av.links).find((l) => l.sym === sym);
+    if (link) return link.cur;
+    if (/\.LON$/.test(sym)) return E.LON_USD_ETFS.includes(sym.replace(/\.LON$/, '')) ? 'USD' : 'GBX';
+    if (/\.[A-Z]{2,4}$/.test(sym)) return 'EUR';
+    return 'USD';
+  }
+
+  function avSetBench(value) {
+    const sym = E.cleanAvSymbol(value) || 'VWCE.DEX';
+    if (sym === data.av.bench) return;
+    data.av.bench = sym;
+    avState.benchBad = '';
+    save();
+    renderPrices();
   }
 
   // ---------------------------------------------------------------------------
@@ -1120,11 +1674,30 @@
 
   function renderExposure(positions, total) {
     $('#curSplit').innerHTML = groupedSplit(positions, total, (p) => E.currencyOf(p.ticker, data.meta), (k) => k || t('sec.unknown'));
-    $('#countrySplit').innerHTML = groupedSplit(positions, total, (p) => E.countryOf(p.ticker, data.meta), (k) => (k ? countryName(k) : t('sec.unknown')));
-    $('#sectorSplit').innerHTML = groupedSplit(positions, total, (p) => (data.meta[p.ticker] && data.meta[p.ticker].sector) || '', (k) => (k ? t(`sec.${k}`) : t('sec.notSet')));
+    // Stocks by the company's country; funds and crypto are spread over many countries,
+    // so they get their own groups instead of the fund's domicile (Ireland for most ETFs).
+    const countryKey = (p) => {
+      const type = typeOf(p.ticker);
+      if (type === 'etf') return '~ETF';
+      if (type === 'crypto') return '~CRYPTO';
+      return E.countryOf(p.ticker, data.meta);
+    };
+    const countryLabel = (k) => {
+      if (k === '~ETF') return t('ov.countryEtf');
+      if (k === '~CRYPTO') return t('ov.countryCrypto');
+      return k ? countryName(k) : t('sec.unknown');
+    };
+    $('#countrySplit').innerHTML = groupedSplit(positions, total, countryKey, countryLabel);
+    $('#sectorSplit').innerHTML = groupedSplit(positions, total, (p) => E.sectorOf(p.ticker, data.meta), (k) => (k ? t(`sec.${k}`) : t('sec.notSet')));
+  }
+
+  function autoSectorLabel(ticker) {
+    const auto = E.sectorOf(ticker, { [ticker]: { ...(data.meta[ticker] || {}), sector: '' } });
+    return t('type.auto', { t: auto ? t(`sec.${auto}`) : t('sec.notSet') });
   }
 
   function countryName(code) {
+    if (code === 'XS') return t('country.XS');
     try {
       const dn = new Intl.DisplayNames([ui.lang === 'sk' ? 'sk' : 'en'], { type: 'region' });
       return `${dn.of(code)} (${code})`;
@@ -1599,6 +2172,7 @@
   // ---------------------------------------------------------------------------
 
   function renderData() {
+    renderRemoved();
     if (mode === 'full') {
       renderProfiles();
       renderInstallCard();
@@ -1708,7 +2282,8 @@
 
   async function loadEcb(currency, fromIso, toIso) {
     const have = fxRates[currency];
-    if (have && have.dates.length && have.dates[0] <= fromIso && have.dates[have.dates.length - 1] >= toIso) return;
+    // Covered when an earlier request asked for this range (today's rate may simply not exist yet).
+    if (have && have.dates.length && have.from <= fromIso && have.to >= toIso) return;
     const Papa = await loadLib('papa');
     const start = E.addDays(fromIso, -14);
     const url = `https://data-api.ecb.europa.eu/service/data/EXR/D.${encodeURIComponent(currency)}.EUR.SP00.A?startPeriod=${start}&endPeriod=${toIso}&format=csvdata&detail=dataonly`;
@@ -1720,7 +2295,7 @@
       .filter((p) => isIsoDate(p.d) && p.v > 0)
       .sort((a, b) => a.d.localeCompare(b.d));
     // ECB quotes units of the currency per 1 EUR; we need EUR per unit.
-    fxRates[currency] = { dates: pts.map((p) => p.d), eurPer: pts.map((p) => 1 / p.v) };
+    fxRates[currency] = { dates: pts.map((p) => p.d), eurPer: pts.map((p) => 1 / p.v), from: fromIso, to: toIso };
   }
 
   // EUR value of 1 unit of `currency` on `date`: that day's ECB rate, or the last one before it
@@ -1769,6 +2344,12 @@
       return { fileName, unknown: true };
     }
     const today = E.localTodayIso();
+    // Positions removed by hand stay removed when the same export is imported again.
+    const isRemoved = (tk) => Boolean(data.removed[E.cleanTicker(tk)]);
+    const skippedTxs = res.txs.filter((tx) => isRemoved(tx.ticker));
+    const skippedDivs = res.divs.filter((d) => isRemoved(d.ticker));
+    res.txs = res.txs.filter((tx) => !isRemoved(tx.ticker));
+    res.divs = res.divs.filter((d) => !isRemoved(d.ticker));
     let replaced = 0;
     let staleSnapshot = false;
     if (res.broker === 'XTB') {
@@ -1792,9 +2373,24 @@
           )
         ) && !(tx.broker === 'XTB' && !tx.src && E.isLegacyXtbKey(tx.dedupKey)));
         replaced = before - data.transactions.length;
-        if (res.replaceOpenSnapshot && !staleSnapshot) data.xtbSnapshots[acct] = res.dateTo || today;
+        if (res.replaceOpenSnapshot && !staleSnapshot) {
+          data.xtbSnapshots[acct] = res.dateTo || today;
+          // Removed positions keep the newest snapshot too, so a restore is up to date.
+          Object.values(data.removed).forEach((r) => {
+            r.txs = r.txs.filter((tx) => !(tx.broker === 'XTB' && (tx.account || 'XTB') === acct && tx.src === 'xtb-open'));
+          });
+        }
       }
     }
+    // Rows of removed positions are kept with them (restoring brings back everything).
+    skippedTxs.filter((tx) => !(staleSnapshot && tx.src === 'xtb-open')).forEach((tx) => {
+      const r = data.removed[E.cleanTicker(tx.ticker)];
+      if (!tx.dedupKey || !r.txs.some((x) => x.dedupKey === tx.dedupKey)) r.txs.push({ ...tx, id: uid('tx') });
+    });
+    skippedDivs.forEach((d) => {
+      const r = data.removed[E.cleanTicker(d.ticker)];
+      if (!d.dedupKey || !r.divs.some((x) => x.dedupKey === d.dedupKey)) r.divs.push({ ...d, id: uid('div') });
+    });
     const txKeys = new Set(data.transactions.map((x) => x.dedupKey).filter(Boolean));
     const divKeys = new Set(data.dividends.map((x) => x.dedupKey).filter(Boolean));
     const incKeys = new Set(data.income.map((x) => x.dedupKey).filter(Boolean));
@@ -1832,6 +2428,7 @@
       data.meta[ticker] = next;
     }
     for (const [ticker, eur] of Object.entries(staleSnapshot ? {} : res.prices)) {
+      if (isRemoved(ticker)) continue;
       // An XTB price is as old as the export (its end date), not the day it was imported.
       const at = res.dateTo && res.dateTo <= today ? res.dateTo : today;
       const cur = data.prices[ticker];
@@ -1849,7 +2446,7 @@
         ours[l.ticker] = (ours[l.ticker] || 0) + l.remaining;
       });
       const tickers = new Set([...Object.keys(ours), ...Object.keys(res.openQty)]);
-      mismatch = Array.from(tickers).filter((tk) => Math.abs((ours[tk] || 0) - (res.openQty[tk] || 0)) > 1e-4);
+      mismatch = Array.from(tickers).filter((tk) => !isRemoved(tk) && Math.abs((ours[tk] || 0) - (res.openQty[tk] || 0)) > 1e-4);
     }
 
     return {
@@ -1973,6 +2570,7 @@
   }
 
   function renderPrices() {
+    renderAv();
     const tickers = mappingTickers();
     $('#gmapBody').innerHTML = tickers.length
       ? tickers
@@ -1987,7 +2585,7 @@
               <td data-label="${esc(t('prices.colDivider'))}"><select class="input input-sm" data-change="gmap" data-field="divider" data-ticker="${T}" aria-label="${esc(`${t('prices.colDivider')} ${ticker}`)}"><option value="1"${cfg.divider === 1 ? ' selected' : ''}>1</option><option value="100"${cfg.divider === 100 ? ' selected' : ''}>100 (GBX)</option></select></td>
               <td data-label="${esc(t('prices.colFormula'))}"><code class="formula">${esc(E.googleFormula(i + 2, cfg.currency, cfg.divider))}</code></td>
               <td data-label="${esc(t('prices.colType'))}"><select class="input input-sm" data-change="assettype" data-ticker="${T}" aria-label="${esc(`${t('prices.colType')} ${ticker}`)}">${['', 'stock', 'etf', 'crypto'].map((k) => `<option value="${k}"${((data.meta[ticker] && data.meta[ticker].assetType) || '') === k ? ' selected' : ''}>${esc(k ? t(`type.${k}`) : t('type.auto', { t: t(`type.${E.assetTypeOf(ticker, { [ticker]: { ...(data.meta[ticker] || {}), assetType: '' } })}`) }))}</option>`).join('')}</select></td>
-              <td data-label="${esc(t('prices.colSector'))}"><select class="input input-sm" data-change="sector" data-ticker="${T}" aria-label="${esc(`${t('prices.colSector')} ${ticker}`)}">${SECTORS.map((k) => `<option value="${k}"${((data.meta[ticker] && data.meta[ticker].sector) || '') === k ? ' selected' : ''}>${esc(k ? t(`sec.${k}`) : t('sec.none'))}</option>`).join('')}</select></td>
+              <td data-label="${esc(t('prices.colSector'))}"><select class="input input-sm" data-change="sector" data-ticker="${T}" aria-label="${esc(`${t('prices.colSector')} ${ticker}`)}">${SECTORS.map((k) => `<option value="${k}"${((data.meta[ticker] && data.meta[ticker].sector) || '') === k ? ' selected' : ''}>${esc(k ? t(`sec.${k}`) : autoSectorLabel(ticker))}</option>`).join('')}</select></td>
             </tr>`;
         })
         .join('')
@@ -2169,6 +2767,47 @@
     toast(t('toast.reset'), 'info');
   }
 
+  function removePosition(tk) {
+    const txs = data.transactions.filter((tx) => E.cleanTicker(tx.ticker) === tk);
+    const divs = data.dividends.filter((d) => E.cleanTicker(d.ticker) === tk);
+    if (!txs.length && !divs.length) return;
+    const prev = data.removed[tk] || { txs: [], divs: [], price: null };
+    data.removed[tk] = { at: E.localTodayIso(), txs: prev.txs.concat(txs), divs: prev.divs.concat(divs), price: data.prices[tk] || prev.price || null };
+    data.transactions = data.transactions.filter((tx) => E.cleanTicker(tx.ticker) !== tk);
+    data.dividends = data.dividends.filter((d) => E.cleanTicker(d.ticker) !== tk);
+    delete data.prices[tk];
+    ui.expanded.delete(tk);
+    save();
+    refresh();
+    toast(t('pos.removed', { tk }), 'info');
+  }
+
+  function restorePosition(tk) {
+    const r = data.removed[tk];
+    if (!r) return;
+    const txKeys = new Set(data.transactions.map((tx) => tx.dedupKey).filter(Boolean));
+    const divKeys = new Set(data.dividends.map((d) => d.dedupKey).filter(Boolean));
+    r.txs.forEach((tx) => { if (!tx.dedupKey || !txKeys.has(tx.dedupKey)) data.transactions.push(tx); });
+    r.divs.forEach((d) => { if (!d.dedupKey || !divKeys.has(d.dedupKey)) data.dividends.push(d); });
+    if (r.price && !data.prices[tk]) data.prices[tk] = r.price;
+    delete data.removed[tk];
+    save();
+    refresh();
+    toast(t('pos.restored', { tk }), 'success');
+  }
+
+  function renderRemoved() {
+    const box = $('#removedBox');
+    if (!box) return;
+    const list = Object.entries(data.removed).sort((a, b) => a[0].localeCompare(b[0]));
+    box.hidden = !list.length;
+    $('#removedList').innerHTML = list.map(([tk, r]) => `
+      <li>
+        <span><span class="ticker">${esc(tk)}</span><span class="sub">${esc(t('pos.removedInfo', { n: r.txs.length, d: r.divs.length, date: r.at ? fmtDate(r.at) : '—' }))}</span></span>
+        <button type="button" class="btn btn-secondary btn-xs" data-action="restore-pos" data-ticker="${esc(tk)}">${esc(t('pos.restore'))}</button>
+      </li>`).join('');
+  }
+
   function deleteBroker(broker) {
     data.transactions = data.transactions.filter((tx) => tx.broker !== broker);
     data.dividends = data.dividends.filter((d) => d.broker !== broker);
@@ -2222,6 +2861,7 @@
       lastSync: data.lastSync,
       history: realHistory ? data.history : null,
       historySync: realHistory ? data.historySync : '',
+      av: data.av,
     };
   }
 
@@ -2454,6 +3094,14 @@
       const b = el.dataset.broker;
       confirmAction(t('confirm.deleteBroker', { b: BROKER_NAMES[b] || b }), () => deleteBroker(b));
     },
+    'delete-pos': (el) => {
+      const tk = el.dataset.ticker;
+      const txs = data.transactions.filter((tx) => E.cleanTicker(tx.ticker) === tk);
+      const divs = data.dividends.filter((d) => E.cleanTicker(d.ticker) === tk);
+      const brokers = Array.from(new Set(txs.map((tx) => BROKER_NAMES[tx.broker] || tx.broker))).join(', ');
+      confirmAction(t('confirm.removePos', { tk, n: txs.length, d: divs.length, b: brokers || '—' }), () => removePosition(tk));
+    },
+    'restore-pos': (el) => restorePosition(el.dataset.ticker),
     'delete-tx': (el) => {
       data.transactions = data.transactions.filter((tx) => tx.id !== el.dataset.id);
       save();
@@ -2538,11 +3186,14 @@
       deferredInstall = null;
       renderShell();
     },
+    'av-save': avSaveKey,
+    'av-sync': () => avSync(true),
+    'av-clear': avClearKey,
     'load-history': saveHistoryUrl,
     'copy-history': copyHistorySheet,
     'goto-prices': () => {
       switchTab('prices');
-      const el = $('#historyCard');
+      const el = $('#avCard');
       if (el) el.scrollIntoView({ block: 'start' });
     },
     'load-gsheet': saveSheetUrl,
@@ -2634,6 +3285,10 @@
         const tk = el.dataset.ticker;
         data.meta[tk] = { ...(data.meta[tk] || {}), sector: SECTORS.includes(el.value) ? el.value : '' };
         save();
+      } else if (kind === 'av-sym' || kind === 'av-cur') {
+        avSetSymbol(el.dataset.ticker, kind === 'av-sym' ? 'sym' : 'cur', el.value);
+      } else if (kind === 'av-bench') {
+        avSetBench(el.value);
       } else if (kind === 'bench') {
         data.settings.benchSymbol = E.cleanMapping({ symbol: el.value }).symbol || 'ETR:VWCE';
         save();
@@ -2662,6 +3317,15 @@
     $('#restoreInput').addEventListener('change', (e) => {
       restoreBackup(e.target.files[0]);
       e.target.value = '';
+    });
+
+    // Another window (tab or installed app) saved this portfolio: a running price sync stops
+    // instead of overwriting the newer data with its own copy.
+    window.addEventListener('storage', (e) => {
+      if (e.key === dataKey(profiles.active) && avState.busy) {
+        avState.stop = true;
+        avState.external = true;
+      }
     });
 
     $('#txForm').addEventListener('submit', addManualTx);
@@ -2751,7 +3415,8 @@
     // Keep prices and history fresh without a click: once per page load / once a day.
     if (mode === 'full' && !isReadonly() && !data.demo && hasData()) {
       if (data.googleSheetUrl) fetchSheetPrices(true);
-      if (data.settings.historyUrl && data.historySync !== E.localTodayIso()) fetchHistory(true);
+      if (data.settings.historyUrl && data.historySync !== E.localTodayIso() && !avKey()) fetchHistory(true);
+      if (avKey()) avSync(false);
     }
   }
 
