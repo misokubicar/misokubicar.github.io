@@ -73,6 +73,8 @@
     lang: 'sk',
     lotsSearch: '',
     expanded: new Set(),
+    // Open groups in the overview splits, e.g. 'sector:tech'.
+    splitOpen: new Set(),
     lotsBroker: 'ALL',
     lotsType: 'ALL',
     posType: 'ALL',
@@ -709,7 +711,7 @@
     displayColors: false,
   });
 
-  function horizontalBars(id, labels, values, tooltipLabel, tickFmt) {
+  function horizontalBars(id, labels, values, tooltipLabel, tickFmt, onPick) {
     const wrap = document.getElementById(id).parentElement;
     const needed = `${Math.max(120, labels.length * 30 + 36)}px`;
     // Cards that stretch to the row height (.fill) grow the chart; others size it to the bars.
@@ -733,6 +735,8 @@
         responsive: true,
         maintainAspectRatio: false,
         animation: { duration: 250 },
+        onClick: onPick ? (evt, els) => { if (els.length) onPick(els[0].index); } : undefined,
+        onHover: onPick ? (evt, els, chart) => { chart.canvas.style.cursor = els.length && onPick(els[0].index, true) ? 'pointer' : 'default'; } : undefined,
         plugins: {
           legend: { display: false },
           tooltip: { ...tooltipBase(), callbacks: { label: tooltipLabel } },
@@ -777,30 +781,16 @@
       labels.length ? labels : [t('noData')],
       weights.length ? weights : [0],
       (c) => ` ${fmtPct(c.parsed.x)} · ${fmtEur(values[c.dataIndex] || 0)}`,
-      (v) => `${v}${pctSuffix()}`
+      (v) => `${v}${pctSuffix()}`,
+      (i, probe) => {
+        // Only real positions are clickable; "Other" is a sum of many. probe = hover check only.
+        if (!top[i]) return false;
+        if (!probe) openPosition(top[i].ticker);
+        return true;
+      }
     );
 
-    // Broker split
-    const brokers = Object.entries(summary.brokerValues).sort((a, b) => b[1] - a[1]);
-    $('#typeSplit').innerHTML = groupedSplit(positions, summary.totalValue, (p) => typeOf(p.ticker), (k) => t(`type.${k}`));
-    $('#brokerSplit').innerHTML = splitBar(
-      brokers.map(([b, v], i) => ({
-        label: BROKER_NAMES[b] || b,
-        value: v,
-        color: i === 0 ? 'var(--series-1)' : 'var(--series-2)',
-      })),
-      summary.totalValue
-    );
-
-    // Holding-test split (status colours, always with an icon + label)
-    $('#taxSplit').innerHTML = splitBar(
-      [
-        { label: t('ov.free'), value: summary.taxFreeValue, color: 'var(--good)', icon: 'check' },
-        { label: t('ov.waiting'), value: summary.totalValue - summary.taxFreeValue, color: 'var(--warn)', icon: 'clock' },
-      ],
-      summary.totalValue
-    );
-    renderExposure(positions, summary.totalValue);
+    renderSplits();
 
     // Upcoming exemptions
     const upcoming = calc.openLots.filter((l) => !l.isFree).sort((a, b) => a.daysLeft - b.daysLeft).slice(0, 5);
@@ -927,7 +917,82 @@
       <div class="lot-actions full-only own-only"><button type="button" class="btn btn-ghost btn-xs danger-text" data-action="delete-pos" data-ticker="${esc(ticker)}">${L('pos.remove')}</button></div></td></tr>`;
   }
 
-  function splitBar(parts, total) {
+  // Overview splits. Every group can be opened to show the positions in it.
+  function renderSplits() {
+    const { positions, summary } = calc;
+    const total = summary.totalValue;
+    $('#typeSplit').innerHTML = groupedSplit(positions, total, (p) => typeOf(p.ticker), (k) => t(`type.${k}`), 'type');
+
+    // Brokers and the holding test come from the lots: one position can be at both brokers
+    // and only partly past the holding test.
+    const byBroker = {};
+    const free = [];
+    const waiting = [];
+    calc.openLots.forEach((l) => {
+      (byBroker[l.broker] = byBroker[l.broker] || []).push({ ticker: l.ticker, value: l.marketValue });
+      (l.isFree ? free : waiting).push({ ticker: l.ticker, value: l.marketValue });
+    });
+    const brokers = Object.entries(summary.brokerValues).sort((a, b) => b[1] - a[1]);
+    $('#brokerSplit').innerHTML = splitBar(
+      brokers.map(([b, v], i) => ({
+        key: b,
+        label: BROKER_NAMES[b] || b,
+        value: v,
+        color: i === 0 ? 'var(--series-1)' : 'var(--series-2)',
+        members: memberList(byBroker[b] || []),
+      })),
+      total,
+      'broker'
+    );
+    // Holding-test split (status colours, always with an icon + label)
+    $('#taxSplit').innerHTML = splitBar(
+      [
+        { key: 'free', label: t('ov.free'), value: summary.taxFreeValue, color: 'var(--good)', icon: 'check', members: memberList(free) },
+        { key: 'wait', label: t('ov.waiting'), value: total - summary.taxFreeValue, color: 'var(--warn)', icon: 'clock', members: memberList(waiting) },
+      ],
+      total,
+      'tax'
+    );
+    renderExposure(positions, total);
+  }
+
+  // [{ ticker, value }] (several pieces per ticker possible) -> one row per ticker, biggest first.
+  function memberList(pieces) {
+    const m = {};
+    pieces.forEach((x) => { m[x.ticker] = (m[x.ticker] || 0) + x.value; });
+    return Object.entries(m).filter(([, v]) => v > 0.005).map(([ticker, value]) => ({ ticker, value })).sort((a, b) => b.value - a.value);
+  }
+
+  // Shows one position in the positions table: opened, scrolled to and briefly highlighted.
+  function openPosition(ticker) {
+    if (!calc.positions.some((p) => p.ticker === ticker)) return;
+    if (!typeMatches(ticker, ui.posType)) ui.posType = 'ALL';
+    ui.expanded.add(ticker);
+    renderPositionsTable();
+    const row = $$('#positionsBody .pos-row').find((r) => r.dataset.ticker === ticker);
+    if (!row) return;
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    row.classList.add('flash');
+    setTimeout(() => row.classList.remove('flash'), 1600);
+  }
+
+  function splitMembers(part, total) {
+    const posBy = {};
+    calc.positions.forEach((p) => { posBy[p.ticker] = p; });
+    const rows = part.members.map((m) => {
+      const p = posBy[m.ticker];
+      const name = (data.meta[m.ticker] && data.meta[m.ticker].name) || '';
+      const pl = p && p.costBasis > 0 ? p.unrealizedPct : null;
+      return `
+        <li><button type="button" class="lg-member" data-action="split-pos" data-ticker="${esc(m.ticker)}" title="${esc(`${t('ov.openPos')} · ${t('ov.ofGroup', { v: fmtPct1((m.value / part.value) * 100) })}`)}">
+          <span class="lg-mname"><span class="ticker">${esc(m.ticker)}</span>${name ? `<span class="sub">${esc(name)}</span>` : ''}</span>
+          <span class="lg-mnum"><strong>${esc(fmtEur(m.value))}</strong><span class="sub">${esc(fmtPct1((m.value / total) * 100))}${pl === null || pl === undefined ? '' : ` · <span class="${plClass(pl)}">${esc(fmtPct(pl, true))}</span>`}</span></span>
+        </button></li>`;
+    }).join('');
+    return `<ul class="lg-members">${rows}</ul>`;
+  }
+
+  function splitBar(parts, total, id) {
     const visible = parts.filter((p) => p.value > 0.005);
     if (!(total > 0) || !visible.length) return `<p class="muted small">${esc(t('noData'))}</p>`;
     const icon = (name) => (name === 'check'
@@ -938,15 +1003,34 @@
     const bar = visible
       .map((p) => `<span style="flex-grow:${p.value};background:${p.color}" title="${esc(p.label)}"></span>`)
       .join('');
+    const chev = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
     const legend = parts
-      .map((p) => `
+      .map((p) => {
+        if (id && p.members && p.members.length && p.value > 0.005) {
+          const k = `${id}:${p.key}`;
+          const open = ui.splitOpen.has(k);
+          return `
+        <li class="lg-click${open ? ' open' : ''}">
+          <button type="button" class="lg-row" data-action="split-toggle" data-split="${esc(k)}" aria-expanded="${open}">
+            <span class="swatch" style="background:${p.color}"></span>
+            <span class="lg-icon">${icon(p.icon)}</span>
+            <span class="lg-label">${esc(p.label)} <span class="lg-count">${esc(String(p.members.length))}</span></span>
+            <span class="lg-value">${esc(fmtPct1((p.value / total) * 100))}</span>
+            <span class="lg-sub">${esc(fmtEur(p.value))}</span>
+            <span class="chev">${chev}</span>
+          </button>
+          ${open ? splitMembers(p, total) : ''}
+        </li>`;
+        }
+        return `
         <li>
           <span class="swatch" style="background:${p.color}"></span>
           ${icon(p.icon)}
           <span class="lg-label">${esc(p.label)}</span>
           <span class="lg-value">${esc(fmtPct1((p.value / total) * 100))}</span>
           <span class="lg-sub">${esc(fmtEur(p.value))}</span>
-        </li>`)
+        </li>`;
+      })
       .join('');
     return `<div class="split-bar" role="img" aria-label="${esc(parts.map((p) => `${p.label} ${fmtPct1((p.value / total) * 100)}`).join(', '))}">${bar}</div><ul class="split-legend">${legend}</ul>`;
   }
@@ -1060,13 +1144,18 @@
 
     const view = thin(period.points, 420);
     const labels = view.map((p) => fmtDate(p.date));
-    const lineDs = (label, values, color, fill) => ({
+    // Every measured point is drawn as a dot while there are few of them (shorter periods).
+    const dot = view.length <= 80 ? 2.5 : view.length <= 160 ? 1.5 : 0;
+    const narrow = window.matchMedia('(max-width: 640px)').matches;
+    const lineDs = (label, values, color, fill, dots = false) => ({
       label,
       data: values,
       borderColor: color,
       backgroundColor: fill || color,
       borderWidth: 2,
-      pointRadius: 0,
+      pointRadius: dots ? dot : 0,
+      pointBackgroundColor: color,
+      pointBorderWidth: 0,
       pointHoverRadius: 4,
       pointHoverBorderColor: cssVar('--surface'),
       pointHoverBorderWidth: 2,
@@ -1084,14 +1173,25 @@
         tooltip: { ...tooltipBase(), displayColors: true, callbacks: { label: (c) => ` ${c.dataset.label}: ${fmtY(c.parsed.y)}` } },
       },
       scales: {
-        x: { grid: { display: false }, border: { color: cssVar('--axis') }, ticks: { maxTicksLimit: 7, maxRotation: 0 } },
-        y: { grid: { color: cssVar('--grid') }, border: { display: false }, ticks: { callback: (v) => fmtTick(v), maxTicksLimit: 6 } },
+        // Denser grid: a vertical line per date label, more steps on the value axis, a stronger 0 line.
+        x: { grid: { display: true, color: cssVar('--grid'), drawTicks: false }, border: { color: cssVar('--axis') }, ticks: { maxTicksLimit: narrow ? 5 : 12, maxRotation: 0, padding: 6 } },
+        y: {
+          grid: { color: (c) => (c.tick && c.tick.value === 0 ? cssVar('--axis') : cssVar('--grid')), lineWidth: (c) => (c.tick && c.tick.value === 0 ? 1.5 : 1) },
+          border: { display: false },
+          ticks: { callback: (v, i, ticks) => fmtTick(v, ticks), maxTicksLimit: narrow ? 7 : 11 },
+        },
       },
     });
+    // Percent ticks: as many decimals as the step needs (1 → 0, 0.5 → 1, 0.05 → 2).
+    const pctTick = (v, ticks) => {
+      const step = ticks && ticks.length > 1 ? Math.abs(ticks[1].value - ticks[0].value) : 1;
+      const dec = Math.min(3, (String(Number(step.toFixed(6))).split('.')[1] || '').length);
+      return `${localNum(E.round(v, dec))}${pctSuffix()}`;
+    };
 
-    const twrSets = [lineDs(t('perf.portfolio'), view.map((p) => (p.twr === null ? null : E.round(p.twr * 100, 2))), cssVar('--series-1'))];
-    if (view.some((p) => p.bench !== null)) twrSets.push(lineDs(`${t('perf.benchmark')} (${benchLabel()})`, view.map((p) => (p.bench === null ? null : E.round(p.bench * 100, 2))), cssVar('--series-2')));
-    makeChart('chartTwr', { type: 'line', data: { labels, datasets: twrSets }, options: lineOptions((v) => fmtPct(v, true), (v) => `${Math.round(v)}${pctSuffix()}`) });
+    const twrSets = [lineDs(t('perf.portfolio'), view.map((p) => (p.twr === null ? null : E.round(p.twr * 100, 2))), cssVar('--series-1'), null, true)];
+    if (view.some((p) => p.bench !== null)) twrSets.push(lineDs(`${t('perf.benchmark')} (${benchLabel()})`, view.map((p) => (p.bench === null ? null : E.round(p.bench * 100, 2))), cssVar('--series-2'), null, true));
+    makeChart('chartTwr', { type: 'line', data: { labels, datasets: twrSets }, options: lineOptions((v) => fmtPct(v, true), pctTick) });
 
     makeChart('chartValue', {
       type: 'line',
@@ -1746,25 +1846,32 @@
   // Exposure: currency, country, sector (overview)
   // ---------------------------------------------------------------------------
 
-  function groupedSplit(positions, total, keyOf, labelOf) {
+  function groupedSplit(positions, total, keyOf, labelOf, id) {
     const sums = {};
+    const pieces = {};
     positions.forEach((p) => {
       const k = keyOf(p) || '';
       sums[k] = (sums[k] || 0) + p.marketValue;
+      (pieces[k] = pieces[k] || []).push({ ticker: p.ticker, value: p.marketValue });
     });
     const entries = Object.entries(sums).sort((a, b) => b[1] - a[1]);
     const top = entries.slice(0, 6);
     const rest = entries.slice(6);
-    if (rest.length) top.push(['__other', rest.reduce((s, x) => s + x[1], 0)]);
+    if (rest.length) {
+      top.push(['__other', rest.reduce((s, x) => s + x[1], 0)]);
+      pieces.__other = rest.flatMap(([k]) => pieces[k]);
+    }
     return splitBar(top.map(([k, v], i) => ({
+      key: k,
       label: k === '__other' ? t('ov.other') : labelOf(k),
       value: v,
       color: k === '__other' || !k ? 'var(--ink-3)' : CAT_COLORS[i % CAT_COLORS.length],
-    })), total);
+      members: memberList(pieces[k] || []),
+    })), total, id);
   }
 
   function renderExposure(positions, total) {
-    $('#curSplit').innerHTML = groupedSplit(positions, total, (p) => E.currencyOf(p.ticker, data.meta), (k) => k || t('sec.unknown'));
+    $('#curSplit').innerHTML = groupedSplit(positions, total, (p) => E.currencyOf(p.ticker, data.meta), (k) => k || t('sec.unknown'), 'cur');
     // Stocks by the company's country; funds and crypto are spread over many countries,
     // so they get their own groups instead of the fund's domicile (Ireland for most ETFs).
     const countryKey = (p) => {
@@ -1778,8 +1885,8 @@
       if (k === '~CRYPTO') return t('ov.countryCrypto');
       return k ? countryName(k) : t('sec.unknown');
     };
-    $('#countrySplit').innerHTML = groupedSplit(positions, total, countryKey, countryLabel);
-    $('#sectorSplit').innerHTML = groupedSplit(positions, total, (p) => E.sectorOf(p.ticker, data.meta), (k) => (k ? t(`sec.${k}`) : t('sec.notSet')));
+    $('#countrySplit').innerHTML = groupedSplit(positions, total, countryKey, countryLabel, 'country');
+    $('#sectorSplit').innerHTML = groupedSplit(positions, total, (p) => E.sectorOf(p.ticker, data.meta), (k) => (k ? t(`sec.${k}`) : t('sec.notSet')), 'sector');
   }
 
   function autoSectorLabel(ticker) {
@@ -3035,6 +3142,7 @@
     saveProfiles();
     load();
     ui.expanded = new Set();
+    ui.splitOpen = new Set();
     ui.simPos = '';
     ui.simQty = '';
     ui.simPrice = '';
@@ -3227,6 +3335,15 @@
       else ui.expanded.add(tk);
       renderPositionsTable();
     },
+    'split-toggle': (el) => {
+      const k = el.dataset.split;
+      if (ui.splitOpen.has(k)) ui.splitOpen.delete(k);
+      else ui.splitOpen.add(k);
+      renderSplits();
+      const again = [...document.querySelectorAll('[data-split]')].find((b) => b.dataset.split === k);
+      if (again) again.focus();
+    },
+    'split-pos': (el) => openPosition(el.dataset.ticker),
     'expand-all': () => {
       const tickers = calc.positions.map((p) => p.ticker);
       const allOpen = tickers.every((tk) => ui.expanded.has(tk));
