@@ -669,6 +669,66 @@
     return end / start - 1;
   }
 
+  // First day of a chart period ending today: 1M, 3M, YTD, 1Y, 3Y, 5Y, 10Y (null = everything).
+  const PERIOD_MONTHS = { '1M': 1, '3M': 3, '1Y': 12, '3Y': 36, '5Y': 60, '10Y': 120 };
+  function periodStart(key, today) {
+    const [y, m, d] = today.split('-').map(Number);
+    if (key === 'YTD') return `${y}-01-01`;
+    const months = PERIOD_MONTHS[key];
+    if (!months) return null;
+    const total = y * 12 + (m - 1) - months;
+    const yy = Math.floor(total / 12);
+    const mm = total % 12;
+    // 31 March minus one month = 28/29 February, never 3 March.
+    const last = new Date(Date.UTC(yy, mm + 1, 0)).getUTCDate();
+    return `${yy}-${String(mm + 1).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`;
+  }
+
+  /**
+   * The TWR points of one period, rebased so the period starts at 0 %. The base is the last
+   * point before `fromIso` (same rule as periodReturn); without one the period starts at the
+   * very beginning (index 1). The benchmark is rebased the same way; when its history starts
+   * later, from its first known price.
+   *   returns { base, points: [{ date, value, netInvested, twr, bench }], twr, bench }
+   */
+  function periodView(points, fromIso) {
+    if (!points || !points.length) return null;
+    let base = null;
+    let start = 0;
+    if (fromIso) {
+      for (let i = 0; i < points.length; i++) {
+        if (points[i].date < fromIso) { base = points[i]; start = i; } else break;
+      }
+    }
+    const slice = base ? points.slice(start) : points;
+    const baseIndex = base ? base.index : 1;
+    let benchBase = base && base.benchIndex > 0 ? base.benchIndex : null;
+    let benchFrom = benchBase ? base.date : null;
+    if (!benchBase) {
+      const firstB = slice.find((p) => p.benchIndex > 0);
+      // Without a base point the whole history counts: the benchmark index already starts at 1.
+      benchBase = firstB ? (base ? firstB.benchIndex : 1) : null;
+      benchFrom = firstB ? firstB.date : null;
+    }
+    const out = slice.map((p) => ({
+      date: p.date,
+      value: p.value,
+      netInvested: p.netInvested,
+      twr: baseIndex > 0 ? p.index / baseIndex - 1 : null,
+      bench: benchBase && p.benchIndex > 0 ? p.benchIndex / benchBase - 1 : null,
+    }));
+    const lastP = out[out.length - 1];
+    return {
+      from: base ? base.date : points[0].date,
+      // The benchmark can start later than the portfolio (shorter price history).
+      benchFrom,
+      to: lastP.date,
+      points: out,
+      twr: lastP.twr,
+      bench: lastP.bench,
+    };
+  }
+
   function annualize(totalReturn, fromIso, toIso) {
     const years = daysBetween(fromIso, toIso) / 365.25;
     if (totalReturn === null || years < 1) return null;
@@ -899,8 +959,8 @@
     const sum = (f) => parts.reduce((s, p) => s + f(p), 0);
     const exemptPl = sum((p) => (p.free ? p.pl : 0));
     const taxablePl = sum((p) => (p.free ? 0 : p.pl));
-    const before = securitiesTax(ytdTaxable, opts).tax;
-    const after = securitiesTax(ytdTaxable + taxablePl, opts).tax;
+    const before = securitiesTax(ytdTaxable, opts);
+    const after = securitiesTax(ytdTaxable + taxablePl, opts);
     // Lots in this sale that become exempt soon: waiting would make their gain tax-free.
     const soon = parts.filter((p) => !p.free && p.pl > 0 && daysBetween(today, p.taxFreeFrom) <= 60);
     return {
@@ -911,8 +971,9 @@
       cost: sum((p) => p.cost),
       exemptPl,
       taxablePl,
-      extraTax: after - before,
-      healthBase: Math.max(0, taxablePl),
+      extraTax: after.tax - before.tax,
+      // Health insurance only on the part of the gain that is really taxed (after the 500 € exemption).
+      healthBase: Math.max(0, after.base - before.base),
       waitHint: soon.length ? { date: soon.reduce((m, p) => (p.taxFreeFrom > m ? p.taxFreeFrom : m), ''), pl: soon.reduce((s, p) => s + p.pl, 0) } : null,
     };
   }
@@ -952,10 +1013,27 @@
     return { year, ytdTaxable, wait, harvest, headroom: Math.max(0, exemption - Math.max(0, ytdTaxable)) };
   }
 
+  // Health insurance rate on § 8 income (Act 580/2004) for a tax year: 15 % up to 2025,
+  // 16 % from 2026 (amendment; sources state it for 2026 and 2027). Later years are not
+  // verified and use the last known rate.
+  function healthRatePct(year) {
+    return Number(String(year).slice(0, 4)) >= 2026 ? 16 : 15;
+  }
+
+  // XTB "Category" of a real stock or ETF. Any other category from an XTB export (CFD, index,
+  // FX, commodity, crypto) is a derivative, not a security: the holding test and the 500 €
+  // exemption do not apply to it the same way. The calculation still treats it as a security.
+  const XTB_CASH_CATEGORIES = ['STOCK', 'STOCKS', 'STK', 'ETF', 'ETFS'];
+  function isCfdCategory(category) {
+    const c = String(category || '').trim().toUpperCase();
+    return Boolean(c) && (c.includes('CFD') || !XTB_CASH_CATEGORIES.includes(c));
+  }
+
   /** Numbers for the Slovak tax return (DPFO type B) of one calendar year. */
   function taxFiling(fifo, dividends, income, year, opts = {}) {
     const rep = taxReport(fifo.realized, year);
     const sec = securitiesTax(rep.taxable.pl, opts);
+    const healthPct = Number.isFinite(opts.healthRatePct) ? opts.healthRatePct : healthRatePct(year);
     const divRate = (Number(opts.divRatePct) || 0) / 100;
     const byCountry = {};
     for (const d of dividends) {
@@ -982,6 +1060,8 @@
         exemptionUsed: Math.min(Math.max(0, rep.taxable.pl), opts.exemption === undefined ? 500 : opts.exemption),
         base: sec.base,
         tax: sec.tax,
+        healthRatePct: healthPct,
+        health: sec.base * (healthPct / 100),
         exemptProceeds: rep.exempt.proceeds,
         exemptResult: rep.exempt.pl,
         count: rep.taxable.count,
@@ -1870,10 +1950,26 @@
    * Raw closes are put into today's share units with the portfolio's own split records,
    * exactly like twrSeries expresses quantities; the benchmark uses the adjusted close.
    *   links: { ticker: symbol }, series: { symbol: { cur, pts } }, benchSym,
-   *   splits: [{ ticker, date, ratio }], eurPer(currency, date) -> EUR per unit, from: ISO date
+   *   splits: [{ ticker, date, ratio }], eurPer(currency, date) -> EUR per unit, from: ISO date,
+   *   trades: [{ ticker, date, priceEur }] (buys and sales, to pick the right split units)
    */
-  function buildAvHistory({ links, series, benchSym, splits, eurPer, from }) {
+  function buildAvHistory({ links, series, benchSym, splits, eurPer, from, trades }) {
     const start = addDays(from, -21);
+    // Does column B fit the user's trade prices better than column A? Only trades in weeks where
+    // the two columns really differ (> 10 %) vote, each for the column closer to its price.
+    const fitsBetter = (a, b, own) => {
+      const ds = Array.from(a.keys()).sort();
+      let votesA = 0;
+      let votesB = 0;
+      for (const t of own) {
+        const d = ds.find((x) => x >= t.date && daysBetween(t.date, x) <= 7) || ds.filter((x) => x < t.date && daysBetween(x, t.date) <= 7).pop();
+        if (!d || !(b.get(d) > 0)) continue;
+        if (Math.abs(Math.log(a.get(d) / b.get(d))) < 0.1) continue;
+        if (Math.abs(Math.log(t.px / b.get(d))) < Math.abs(Math.log(t.px / a.get(d)))) votesB++;
+        else votesA++;
+      }
+      return votesB > votesA;
+    };
     const dateSet = new Set();
     const convert = (sym, useAdj, factorFor) => {
       const s = series[sym];
@@ -1904,13 +2000,25 @@
         seen.add(k);
         return true;
       });
-      // Prices in today's share units: splits seen in the series itself (works for brokers that
-      // restate old trades, e.g. XTB); without an adjusted close, the user's own split records.
-      const col = convert(sym, false, (s) => {
-        const hasAdj = s.pts.some((p) => Math.abs(p[2] - p[1]) > 1e-9);
-        const list = hasAdj ? avSplits(s.pts) : uniq;
-        return (d) => list.filter((x) => x.date > d).reduce((f, x) => f * x.ratio, 1);
-      });
+      // Prices must be in the same share units as twrSeries puts the trades: trade units times
+      // the user's own LATER split records. Two cases:
+      //  - the broker recorded the split (Trading 212) or the position was sold before it:
+      //    raw close ÷ the user's later splits;
+      //  - the broker restated old trades without a split record (XTB): raw close ÷ every
+      //    later split seen in the series (raw vs. adjusted close).
+      // When the two differ, the one that matches the user's own trade prices wins.
+      const s = series[sym];
+      if (!s || !Array.isArray(s.pts)) continue;
+      const byList = (list) => () => (d) => list.filter((x) => x.date > d).reduce((f, x) => f * x.ratio, 1);
+      const hasAdj = s.pts.some((p) => Math.abs(p[2] - p[1]) > 1e-9);
+      const seriesSplits = hasAdj ? avSplits(s.pts) : [];
+      let col = convert(sym, false, byList(hasAdj ? seriesSplits : uniq));
+      if (hasAdj && col && (seriesSplits.length || uniq.length)) {
+        const alt = convert(sym, false, byList(uniq));
+        const mine = (trades || []).filter((t) => cleanTicker(t.ticker) === tk && t.priceEur > 0)
+          .map((t) => ({ date: t.date, px: t.priceEur / uniq.filter((x) => x.date > t.date).reduce((f, x) => f * x.ratio, 1) }));
+        if (alt && mine.length && fitsBetter(col, alt, mine)) col = alt;
+      }
       if (col) cols[tk] = col;
     }
     if (benchSym) {
@@ -1959,6 +2067,8 @@
     parseHistory,
     twrSeries,
     periodReturn,
+    periodStart,
+    periodView,
     annualize,
     yearlyReturns,
     historySheet,
@@ -1971,6 +2081,8 @@
     securitiesTax,
     simulateSale,
     taxTips,
+    healthRatePct,
+    isCfdCategory,
     taxFiling,
     dividendForecast,
     parseXtbWorkbook,

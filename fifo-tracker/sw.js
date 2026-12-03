@@ -5,7 +5,7 @@
  * - Libraries from CDNs: served from cache and refreshed in the background.
  * - Exchange rates, price sheets and anything else: always network, never cached.
  */
-const CACHE = 'my-tracker-v18';
+const CACHE = 'my-tracker-v19';
 const SCOPE = new URL('./', self.location).pathname;
 const CORE = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 const LIB_HOSTS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'cdn.sheetjs.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];

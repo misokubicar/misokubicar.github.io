@@ -19,14 +19,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=18" />
+  <link rel="stylesheet" href="styles.css?v=19" />
 
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-  <script defer src="i18n.js?v=18"></script>
-  <script defer src="instruments.js?v=18"></script>
-  <script defer src="engine.js?v=18"></script>
-  <script defer src="demo.js?v=18"></script>
-  <script defer src="app.js?v=18"></script>
+  <script defer src="i18n.js?v=19"></script>
+  <script defer src="instruments.js?v=19"></script>
+  <script defer src="engine.js?v=19"></script>
+  <script defer src="demo.js?v=19"></script>
+  <script defer src="app.js?v=19"></script>
 </head>
 <body>
   <header class="topbar">
@@ -250,7 +250,18 @@
                 <h3 data-i18n="perf.chartTwr"></h3>
                 <p class="muted" data-i18n="perf.chartTwrSub"></p>
               </div>
+              <div class="segmented range-seg" role="group" data-i18n-aria="perf.range">
+                <button type="button" class="seg" data-action="perf-range" data-r="1M" data-i18n="range.1M"></button>
+                <button type="button" class="seg" data-action="perf-range" data-r="3M" data-i18n="range.3M"></button>
+                <button type="button" class="seg" data-action="perf-range" data-r="YTD" data-i18n="range.YTD"></button>
+                <button type="button" class="seg" data-action="perf-range" data-r="1Y" data-i18n="range.1Y"></button>
+                <button type="button" class="seg" data-action="perf-range" data-r="3Y" data-i18n="range.3Y"></button>
+                <button type="button" class="seg" data-action="perf-range" data-r="5Y" data-i18n="range.5Y"></button>
+                <button type="button" class="seg" data-action="perf-range" data-r="10Y" data-i18n="range.10Y"></button>
+                <button type="button" class="seg" data-action="perf-range" data-r="MAX" data-i18n="range.MAX"></button>
+              </div>
             </header>
+            <div class="perf-period" id="perfPeriod"></div>
             <div class="chart chart-lg"><canvas id="chartTwr"></canvas></div>
           </article>
           <div class="grid">
@@ -386,6 +397,7 @@
           </header>
         </article>
         <div class="alert" id="unmatchedWarn" role="status" hidden></div>
+        <div class="alert" id="cfdWarn" role="status" hidden></div>
         <div class="stat-row" id="taxStats"></div>
         <p class="note" data-i18n="tax.note"></p>
         <article class="card" id="filingCard">

@@ -23,6 +23,7 @@ A personal portfolio tracker for Slovak investors who use **XTB** and **Trading 
 | XTB open positions | Treated as a snapshot and replaced on each import, so monthly exports never double a lot. |
 | Fees | Trading 212 totals include FX fees, stamp duty and FTT. XTB SEC fees are deducted from the sale they belong to. |
 | Currency | Trades settled in the Trading 212 USD wallet are converted at the **ECB reference rate** of the trade date. |
+| Health insurance | Estimate on the taxable base at the rate of the tax year: 15 % up to 2025, 16 % from 2026. A rate set by hand applies to all years. |
 | Stock splits | Lots keep their purchase date and total cost; shares × ratio, price ÷ ratio. |
 | Re-imports | Idempotent: importing the same or overlapping files again adds nothing. |
 | Downloaded prices | Each guessed symbol is checked against the user's own trade prices (at least half within ±30 %), so a different security with the same ticker is rejected. Raw closes are put into today's share units with the portfolio's own split records. |
@@ -54,4 +55,5 @@ Libraries: [Chart.js](https://www.chartjs.org/); [SheetJS](https://sheetjs.com/)
 ## Limitations
 
 - Accounts in EUR. Trading 212 USD-wallet trades are converted as described above.
-- Not tax advice. The exemption also requires the security to be traded on a regulated market or MTF and not held as a business asset. The app does not check that.
+- Not tax advice. The exemption also requires the security to be admitted to trading on a regulated market and not held as a business asset; for securities traded only on an MTF, check with a tax advisor. The app does not check that.
+- CFDs at XTB (export category other than stock or ETF) are flagged, but still calculated as securities. The holding test and the €500 exemption do not apply to them the same way.

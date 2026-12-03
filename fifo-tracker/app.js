@@ -51,7 +51,8 @@
     xtbSnapshots: {},
     av: { map: {}, links: {}, series: {}, bad: {}, fail: {}, bench: 'VWCE.DEX' },
     removed: {},
-    settings: { divTaxRate: 7, healthRate: 15, historyUrl: '', benchSymbol: 'ETR:VWCE' },
+    // healthPct: null = the rate of each tax year (E.healthRatePct); a number = set by hand, all years.
+    settings: { divTaxRate: 7, healthPct: null, historyUrl: '', benchSymbol: 'ETR:VWCE' },
     demo: false,
   });
 
@@ -81,6 +82,7 @@
     txSearch: '',
     divTaxMode: 'EUR',
     tickFilter: 'ALL',
+    perfRange: (() => { try { return localStorage.getItem('fifo-tracker:range') || 'MAX'; } catch (e) { return 'MAX'; } })(),
     filingYear: '',
     simPos: '',
     simQty: '',
@@ -296,8 +298,16 @@
     const rate = Number(input.settings && input.settings.divTaxRate);
     d.settings.divTaxRate = Number.isFinite(rate) && rate >= 0 && rate <= 100 ? rate : 7;
     const s = input.settings || {};
-    const hr = Number(s.healthRate);
-    d.settings.healthRate = Number.isFinite(hr) && hr >= 0 && hr <= 100 ? hr : 15;
+    const pct = (v) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN);
+    const okPct = (v) => Number.isFinite(v) && v >= 0 && v <= 100;
+    if (Object.prototype.hasOwnProperty.call(s, 'healthPct')) {
+      const hp = pct(s.healthPct);
+      d.settings.healthPct = okPct(hp) ? hp : null;
+    } else {
+      // Older data: healthRate had a fixed default of 15 %, so only another value was set by hand.
+      const old = pct(s.healthRate);
+      d.settings.healthPct = okPct(old) && old !== 15 ? old : null;
+    }
     d.settings.historyUrl = typeof s.historyUrl === 'string' && /^https:\/\//i.test(s.historyUrl) ? s.historyUrl : '';
     d.settings.benchSymbol = typeof s.benchSymbol === 'string' && s.benchSymbol ? E.cleanMapping({ symbol: s.benchSymbol }).symbol : 'ETR:VWCE';
     d.history = normalizeHistory(input.history);
@@ -606,10 +616,29 @@
   const typeMatches = (ticker, filter) => filter === 'ALL' || typeOf(ticker) === filter;
 
   // Small badge next to a ticker: ETF / Krypto (stocks need no badge).
-  function categoryBadge(ticker) {
+  function categoryBadge(ticker, brokers) {
+    if (isCfd(ticker) && (!brokers || brokers.includes('XTB'))) return cfdBadge();
     const type = typeOf(ticker);
     if (type === 'stock') return '';
     return `<span class="cat cat-${type}">${esc(t(`type.${type}Short`))}</span>`;
+  }
+
+  // CFD = XTB export category that is not a stock or ETF. Only the XTB parser sets a category.
+  const isCfd = (ticker) => E.isCfdCategory((data.meta[ticker] || {}).category);
+  const cfdBadge = () => `<span class="cat cat-cfd" title="${esc(t('type.cfdHint'))}">CFD</span>`;
+
+  // "US500 (IND), BTC (CRT)": XTB CFD tickers among the given transactions or sales.
+  function cfdList(rows) {
+    const tickers = Array.from(new Set(rows.filter((r) => r.broker === 'XTB' && isCfd(r.ticker)).map((r) => r.ticker))).sort();
+    if (!tickers.length) return '';
+    const shown = tickers.slice(0, 8).map((tk) => `${tk} (${data.meta[tk].category})`);
+    return shown.join(', ') + (tickers.length > 8 ? ` +${tickers.length - 8}` : '');
+  }
+
+  // Health insurance rate of a tax year, unless the user set one by hand.
+  function healthPctFor(year) {
+    const manual = data.settings.healthPct;
+    return Number.isFinite(manual) ? manual : E.healthRatePct(year);
   }
 
   function emptyRow(cols, key) {
@@ -849,7 +878,7 @@
             <tr class="pos-row${open ? ' open' : ''}" data-action="toggle-pos" data-ticker="${esc(p.ticker)}" aria-expanded="${open}">
               <td class="cell-head" data-label="${L('col.ticker')}">
                 <span class="chev" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
-                <span class="ticker">${esc(p.ticker)}</span>${categoryBadge(p.ticker)}
+                <span class="ticker">${esc(p.ticker)}</span>${categoryBadge(p.ticker, p.brokers)}
                 <span class="sub pos-meta">${esc(t(pluralKey('pos.lots', lots.length), { n: lots.length, date: fmtDate(lots[0] ? lots[0].date : '') }))}</span>
               </td>
               <td data-label="${L('col.broker')}"><span class="badges">${p.brokers.map(brokerBadge).join('')}</span></td>
@@ -935,6 +964,23 @@
     return out;
   }
 
+  const PERF_RANGES = ['1M', '3M', 'YTD', '1Y', '3Y', '5Y', '10Y', 'MAX'];
+
+  // While the downloaded history is still incomplete: how far it is and roughly how many
+  // more days it needs (free key = 25 requests a day, a few go to refreshing today's prices).
+  function avHistoryProgress() {
+    if (!data.history || data.history.source !== 'av' || !avActive()) return null;
+    const tks = avTickers();
+    const has = (tk) => Boolean(data.av.links[tk] && data.av.series[data.av.links[tk].sym]);
+    const have = tks.filter(({ tk }) => has(tk)).length;
+    const pending = tks.filter(({ tk }) => !has(tk) && !data.av.bad[tk]).length;
+    // A benchmark that could not be downloaded is not "still loading" (its warning is in Prices).
+    const b = data.av.bench;
+    const bench = Boolean(data.av.series[b]) || Boolean(data.av.fail[b]) || avState.benchBad === b;
+    if (!pending && bench) return null;
+    return { have, all: tks.length, bench, days: Math.max(1, Math.ceil((pending + (bench ? 0 : 1)) / 18)) };
+  }
+
   // The benchmark symbol of whichever source built the history.
   const benchLabel = () => (data.history && data.history.source === 'av' ? data.av.bench : data.settings.benchSymbol);
 
@@ -958,7 +1004,8 @@
     const y1 = E.periodReturn(pts, E.addDays(calc.today, -365));
     const hasBench = pts.some((p) => p.benchIndex > 0);
     const benchTotal = hasBench ? pts[pts.length - 1].benchIndex - 1 : null;
-    const benchYtd = hasBench ? E.periodReturn(pts, `${year}-01-01`, 'benchIndex') : null;
+    // Same rule as the YTD chart period (works when the benchmark starts during the year).
+    const benchYtd = hasBench ? E.periodView(pts, `${year}-01-01`).bench : null;
 
     const pctOrDash = (v, signed = true) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : fmtPct(v * 100, signed));
     const stat = (label, value, sub, rawForClass) => `
@@ -977,10 +1024,41 @@
     ].join('');
 
     const miss = $('#perfMissing');
-    miss.hidden = !tw.missing.length;
-    miss.textContent = tw.missing.length ? t('perf.missing', { list: tw.missing.join(', ') }) : '';
+    const loading = avHistoryProgress();
+    const missText = loading
+      ? t('perf.loading', { have: loading.have, all: loading.all, bench: loading.bench ? '' : t('perf.loadingBench'), days: loading.days })
+      : tw.missing.length ? t('perf.missing', { list: tw.missing.join(', ') }) : '';
+    miss.hidden = !missText;
+    miss.textContent = missText;
 
-    const view = thin(pts, 420);
+    // Chosen period (1M … 10Y, MAX): both lines start at 0 % on its first day.
+    const starts = {};
+    PERF_RANGES.forEach((k) => { starts[k] = E.periodStart(k, calc.today); });
+    if (!PERF_RANGES.includes(ui.perfRange) || (ui.perfRange !== 'MAX' && !(starts[ui.perfRange] > first))) ui.perfRange = 'MAX';
+    $$('[data-action="perf-range"]').forEach((b) => {
+      const k = b.dataset.r;
+      b.disabled = k !== 'MAX' && !(starts[k] > first);
+      b.setAttribute('aria-pressed', String(k === ui.perfRange));
+    });
+    const period = E.periodView(pts, ui.perfRange === 'MAX' ? null : starts[ui.perfRange]);
+    // Per-year figures only for periods longer than a year (the 1Y period is already one year).
+    const perA = (v, fromIso) => (ui.perfRange !== '1Y' && v !== null && fromIso ? E.annualize(v, fromIso, period.to) : null);
+    const okNum = (v) => v !== null && v !== undefined && Number.isFinite(v);
+    // A benchmark with a shorter history than the period is not comparable.
+    const benchShort = Boolean(period.benchFrom && period.benchFrom > period.from);
+    const diffPp = (a, b) => (okNum(a) && okNum(b) && !benchShort ? `${fmtPct((a - b) * 100, true).replace(pctSuffix(), '')} ${t('unit.pp')}` : '—');
+    const pPa = perA(period.twr, period.from);
+    const bPa = perA(period.bench, period.benchFrom);
+    const ppItem = (label, v, pa, cls) => `
+      <span class="pp-item"><span class="pp-label">${esc(label)}</span><strong class="${cls}">${esc(v)}</strong>${pa === null ? '' : `<span class="pp-sub">${esc(t('perf.pa', { v: pctOrDash(pa) }))}</span>`}</span>`;
+    $('#perfPeriod').innerHTML = [
+      ppItem(t('perf.portfolio'), pctOrDash(period.twr), pPa, okNum(period.twr) ? plClass(period.twr) : ''),
+      ppItem(`${t('perf.benchmark')} (${benchLabel()})`, pctOrDash(period.bench), bPa, ''),
+      ppItem(t('perf.diff'), diffPp(period.twr, period.bench), null, okNum(period.twr) && okNum(period.bench) && !benchShort ? plClass(period.twr - period.bench) : ''),
+      `<span class="pp-item pp-dates">${esc(fmtDate(period.from))} – ${esc(fmtDate(period.to))}${benchShort ? ` · ${esc(t('perf.benchFrom', { date: fmtDate(period.benchFrom) }))}` : ''}</span>`,
+    ].join('');
+
+    const view = thin(period.points, 420);
     const labels = view.map((p) => fmtDate(p.date));
     const lineDs = (label, values, color, fill) => ({
       label,
@@ -1011,8 +1089,8 @@
       },
     });
 
-    const twrSets = [lineDs(t('perf.portfolio'), view.map((p) => E.round((p.index - 1) * 100, 2)), cssVar('--series-1'))];
-    if (hasBench) twrSets.push(lineDs(`${t('perf.benchmark')} (${benchLabel()})`, view.map((p) => (p.benchIndex > 0 ? E.round((p.benchIndex - 1) * 100, 2) : null)), cssVar('--series-2')));
+    const twrSets = [lineDs(t('perf.portfolio'), view.map((p) => (p.twr === null ? null : E.round(p.twr * 100, 2))), cssVar('--series-1'))];
+    if (view.some((p) => p.bench !== null)) twrSets.push(lineDs(`${t('perf.benchmark')} (${benchLabel()})`, view.map((p) => (p.bench === null ? null : E.round(p.bench * 100, 2))), cssVar('--series-2')));
     makeChart('chartTwr', { type: 'line', data: { labels, datasets: twrSets }, options: lineOptions((v) => fmtPct(v, true), (v) => `${Math.round(v)}${pctSuffix()}`) });
 
     makeChart('chartValue', {
@@ -1036,7 +1114,7 @@
             <td class="cell-head" data-label="${esc(t('perf.year'))}"><strong>${esc(y.year)}</strong>${y.partial ? `<span class="sub">${esc(t('perf.partial'))}</span>` : ''}</td>
             <td class="num" data-label="${esc(t('perf.portfolio'))}"><span class="${y.twr === null ? '' : plClass(y.twr)} strong">${esc(pctOrDash(y.twr))}</span></td>
             <td class="num" data-label="${esc(t('perf.benchmark'))}">${esc(pctOrDash(y.bench))}</td>
-            <td class="num" data-label="${esc(t('perf.diff'))}"><span class="${diff === null ? '' : plClass(diff)}">${esc(diff === null ? '—' : `${fmtPct(diff * 100, true).replace(pctSuffix(), '')} p. b.`)}</span></td>
+            <td class="num" data-label="${esc(t('perf.diff'))}"><span class="${diff === null ? '' : plClass(diff)}">${esc(diff === null ? '—' : `${fmtPct(diff * 100, true).replace(pctSuffix(), '')} ${t('unit.pp')}`)}</span></td>
           </tr>`;
       })
       .join('');
@@ -1138,6 +1216,8 @@
   const AV_GAP_MS = 13000; // free plan: at most 5 requests a minute
   const AV_BAD_RETRY_DAYS = 7;
   // Errors that end today's run (nothing is remembered about the symbol).
+  // Default benchmark → the same world market listed in the US, if Alpha Vantage lacks it.
+  const AV_BENCH_FALLBACK = { 'VWCE.DEX': 'VT' };
   const AV_HARD_STOP = ['limit', 'badkey', 'stopped', 'network', 'http', 'burst', 'premium', 'nofx'];
   // Answers that prove a symbol is wrong: remembered so it is not tried again.
   const AV_WRONG = ['mismatch', 'invalid', 'empty'];
@@ -1355,7 +1435,8 @@
     for (const c of curs) await ensureFx(c, first);
     if (data !== d) return false;
     const splits = data.transactions.filter((tx) => tx.type === 'SPLIT' && tx.ratio > 0).map((tx) => ({ ticker: tx.ticker, date: tx.date, ratio: tx.ratio }));
-    const hist = E.buildAvHistory({ links, series: data.av.series, benchSym: bench ? data.av.bench : '', splits, eurPer, from: first });
+    const trades = data.transactions.filter((tx) => tx.type === 'BUY' || tx.type === 'SELL').map((tx) => ({ ticker: tx.ticker, date: tx.date, priceEur: tx.priceEur }));
+    const hist = E.buildAvHistory({ links, series: data.av.series, benchSym: bench ? data.av.bench : '', splits, eurPer, from: first, trades });
     // A Google Sheet history that is still configured is not replaced by a partial download.
     const sheetHistory = data.history && data.history.source === 'sheet' && data.settings.historyUrl;
     if (hist && !sheetHistory) {
@@ -1446,10 +1527,11 @@
     const left = Math.max(0, AV_DAILY - avQuota().n);
     const reserve = closedWork.length ? Math.min(8, closedWork.length) : 0;
     const firstOpen = Math.max(0, left - openResolve.length - reserve - benchTask.length);
+    // The benchmark goes first: one request, and the TWR comparison needs it from day one.
     const tasks = [
+      ...benchTask,
       ...openResolve,
       ...openRefresh.slice(0, firstOpen),
-      ...benchTask,
       ...closedWork,
       ...openRefresh.slice(firstOpen),
     ];
@@ -1499,7 +1581,16 @@
             r = res;
             if (!AV_HARD_STOP.includes(res.error)) data.av.fail[task.sym] = today;
           }
-          if (task.bench && (res.error === 'invalid' || res.error === 'empty')) avState.benchBad = task.sym;
+          if (task.bench && (res.error === 'invalid' || res.error === 'empty')) {
+            const alt = AV_BENCH_FALLBACK[task.sym];
+            if (alt && data.av.bench === task.sym) {
+              // The default world ETF is not available on Xetra: use the same market in USD
+              // (converted to EUR with the ECB rate) and try it right away.
+              data.av.bench = alt;
+              tasks.splice(tasks.indexOf(task) + 1, 0, { kind: 'fetch', sym: alt, cur: avBenchCur(alt), bench: true });
+              avState.planned++;
+            } else avState.benchBad = task.sym;
+          }
         }
         if (profiles.active !== profileAtStart) { stopReason = 'stopped'; break; }
         avState.done++;
@@ -1746,7 +1837,7 @@
     const years = filingYears();
     const prev = String(Number(calc.today.slice(0, 4)) - 1);
     if (!years.includes(ui.filingYear)) ui.filingYear = years.includes(prev) ? prev : (years[0] || calc.today.slice(0, 4));
-    return E.taxFiling(calc, data.dividends, data.income, ui.filingYear, { divRatePct: data.settings.divTaxRate, meta: data.meta });
+    return E.taxFiling(calc, data.dividends, data.income, ui.filingYear, { divRatePct: data.settings.divTaxRate, healthRatePct: data.settings.healthPct, meta: data.meta });
   }
 
   function renderFiling() {
@@ -1756,9 +1847,13 @@
     sel.innerHTML = years.map((y) => `<option value="${esc(y)}">${esc(y)}</option>`).join('');
     sel.value = ui.filingYear;
     $('#filingTitle').textContent = t('file.title', { y: f.year });
-    const hi = $('#healthRate');
-    if (document.activeElement !== hi) hi.value = localNum(data.settings.healthRate);
     const s = f.securities;
+    const hi = $('#healthRate');
+    if (document.activeElement !== hi) hi.value = localNum(s.healthRatePct);
+    const healthNote = Number.isFinite(data.settings.healthPct)
+      ? t('file.healthManual', { d: localNum(E.healthRatePct(f.year)) })
+      : t('file.healthNote');
+    const cfdSold = cfdList(calc.realized.filter((r) => r.year === f.year));
     const line = (label, value, cls, note) => `<div class="fl-row ${cls || ''}"><span>${esc(label)}${note ? `<small>${esc(note)}</small>` : ''}</span><strong>${esc(value)}</strong></div>`;
     const divRows = f.dividends.length
       ? `<div class="table-wrap bordered"><table class="rt compact"><thead><tr><th>${esc(t('file.country'))}</th><th class="num">${esc(t('col.gross'))}</th><th class="num">${esc(t('col.withheld'))}</th><th class="num">${esc(t('col.net'))}</th><th class="num">${esc(t('col.topup'))}</th></tr></thead><tbody>${
@@ -1771,13 +1866,14 @@
         <section class="fl-sec">
           <h4>${esc(t('file.secTitle'))}</h4>
           <p class="help">${esc(t('file.secWhere'))}</p>
+          ${cfdSold ? `<p class="alert">${esc(t('file.cfd', { list: cfdSold }))}</p>` : ''}
           ${line(t('file.proceeds'), fmtEur(s.proceeds), '', plural('file.count', s.count))}
           ${line(t('file.cost'), fmtEur(s.cost))}
           ${line(t('file.result'), fmtSignedEur(s.result), plClass(s.result))}
           ${line(t('file.exemption'), fmtEur(s.exemptionUsed), '', t('file.exemptionNote'))}
           ${line(t('file.base'), fmtEur(s.base), 'fl-strong')}
           ${line(t('file.tax19'), fmtEur(s.tax), 'fl-strong')}
-          ${line(t('file.health', { r: localNum(data.settings.healthRate) }), fmtEur(s.base * (data.settings.healthRate / 100)), 'fl-muted', t('file.healthNote'))}
+          ${line(t('file.health', { r: localNum(s.healthRatePct) }), fmtEur(s.health), 'fl-muted', healthNote)}
           ${line(t('file.exemptSales'), `${fmtEur(s.exemptProceeds)} · ${fmtSignedEur(s.exemptResult)}`, 'fl-muted', t('file.exemptSalesNote'))}
         </section>
         <section class="fl-sec">
@@ -1866,7 +1962,8 @@
       return;
     }
     const sim = E.simulateSale(calc.rawLots, pos.broker, pos.ticker, qty, price, calc.today, ytdTaxable());
-    const health = Math.max(0, sim.taxablePl) * (data.settings.healthRate / 100);
+    const healthPct = healthPctFor(calc.today.slice(0, 4));
+    const health = sim.healthBase * (healthPct / 100);
     const partsHtml = sim.parts.map((p) => `
       <div class="sim-part">
         <span>${esc(fmtDate(p.date))} · ${esc(fmtQty(p.qty))} ${esc(t('sh'))} · ${esc(t('days', { n: p.daysHeld }))}</span>
@@ -1881,7 +1978,7 @@
         <div><span>${esc(t('sim.exemptPl'))}</span><strong class="${plClass(sim.exemptPl)}">${esc(fmtSignedEur(sim.exemptPl))}</strong></div>
         <div><span>${esc(t('sim.taxablePl'))}</span><strong class="${plClass(sim.taxablePl)}">${esc(fmtSignedEur(sim.taxablePl))}</strong></div>
         <div><span>${esc(t('sim.extraTax'))}</span><strong>${esc(fmtEur(sim.extraTax))}</strong></div>
-        <div><span>${esc(t('sim.health', { r: localNum(data.settings.healthRate) }))}</span><strong class="muted">${esc(fmtEur(health))}</strong></div>
+        <div><span>${esc(t('sim.health', { r: localNum(healthPct) }))}</span><strong class="muted">${esc(fmtEur(health))}</strong></div>
       </div>
       <p class="help">${esc(t('sim.ytd', { v: fmtSignedEur(ytdTaxable()) }))}</p>
       ${sim.waitHint ? `<p class="alert">${esc(t('sim.wait', { date: fmtDate(sim.waitHint.date), v: fmtEur(sim.waitHint.pl) }))}</p>` : ''}`;
@@ -2005,6 +2102,10 @@
     } else {
       warn.hidden = true;
     }
+    const cfdWarn = $('#cfdWarn');
+    const cfdAll = cfdList(data.transactions);
+    cfdWarn.textContent = cfdAll ? t('tax.cfd', { list: cfdAll }) : '';
+    cfdWarn.hidden = !cfdAll;
 
     const stat = (label, value, sub, cls) => `
       <article class="stat ${cls || ''}">
@@ -2024,10 +2125,10 @@
       ? rep.rows
         .map((r) => `
           <tr>
-            <td class="cell-head" data-label="${L('col.sold')}"><span class="ticker mobile-only">${esc(r.ticker)}</span><span class="date-tag">${esc(fmtDate(r.sellDate))}</span></td>
+            <td class="cell-head" data-label="${L('col.sold')}"><span class="ticker mobile-only">${esc(r.ticker)}</span>${r.broker === 'XTB' && isCfd(r.ticker) ? `<span class="mobile-only">${cfdBadge()}</span>` : ''}<span class="date-tag">${esc(fmtDate(r.sellDate))}</span></td>
             <td data-label="${L('col.bought')}">${esc(fmtDate(r.buyDate))}</td>
             <td data-label="${L('col.broker')}">${brokerBadge(r.broker)}</td>
-            <td class="hide-mobile" data-label="${L('col.ticker')}"><span class="ticker">${esc(r.ticker)}</span></td>
+            <td class="hide-mobile" data-label="${L('col.ticker')}"><span class="ticker">${esc(r.ticker)}</span>${r.broker === 'XTB' && isCfd(r.ticker) ? cfdBadge() : ''}</td>
             <td class="num" data-label="${L('col.qty')}">${esc(fmtQty(r.qty))}</td>
             <td class="num" data-label="${L('col.cost')}">${esc(fmtEur(r.buyValue))}</td>
             <td class="num" data-label="${L('col.proceeds')}">${esc(fmtEur(r.sellValue))}</td>
@@ -2052,8 +2153,6 @@
     const years = Array.from(new Set(data.dividends.map((d) => d.date.slice(0, 4)))).sort().reverse();
     ui.divYear = fillYearSelect($('#divYear'), years, ui.divYear, 'tax.allYears');
     const rateInput = $('#divRate');
-    const healthInput = $('#healthRate');
-    if (healthInput && document.activeElement !== healthInput) healthInput.value = localNum(data.settings.healthRate);
     if (document.activeElement !== rateInput) rateInput.value = localNum(data.settings.divTaxRate);
     const rep = E.dividendReport(data.dividends, ui.divYear, data.settings.divTaxRate);
 
@@ -3134,6 +3233,12 @@
       ui.expanded = allOpen ? new Set() : new Set(tickers);
       renderPositionsTable();
     },
+    'perf-range': (el) => {
+      if (el.disabled) return;
+      ui.perfRange = el.dataset.r;
+      safeSet('fifo-tracker:range', ui.perfRange);
+      renderPerformance();
+    },
     'tick-filter': (el) => {
       ui.tickFilter = el.dataset.f;
       renderTickers();
@@ -3262,9 +3367,15 @@
       } else if (kind === 'gmap') {
         updateMapping(el.dataset.ticker, el.dataset.field, el.value);
       } else if (kind === 'health-rate') {
-        const val = E.parseNum(el.value);
-        if (Number.isFinite(val) && val >= 0 && val <= 100) {
-          data.settings.healthRate = val;
+        // Empty field or the rate of the shown year = follow the tax year; anything else is kept for all years.
+        const raw = el.value.trim();
+        const val = E.parseNum(raw);
+        const year = ui.filingYear || calc.today.slice(0, 4);
+        let next = data.settings.healthPct;
+        if (!raw) next = null;
+        else if (Number.isFinite(val) && val >= 0 && val <= 100) next = val === E.healthRatePct(year) ? null : val;
+        if (next !== data.settings.healthPct) {
+          data.settings.healthPct = next;
           save();
         }
         renderTax();
