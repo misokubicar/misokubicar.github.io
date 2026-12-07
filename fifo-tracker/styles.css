@@ -691,3 +691,21 @@ main.wrap { display: flex; flex-direction: column; gap: 18px; padding-top: 22px;
 }
 .split-legend li .lg-row .chev { color: var(--ink-3); }
 .lg-count { white-space: nowrap; }
+
+/* Sales grouped per day: matched lots in the detail row; year overview */
+@media (min-width: 761px) {
+  .sale-lot { grid-template-columns: 1.1fr 0.8fr 0.9fr 0.9fr 0.9fr 0.9fr 0.9fr 0.7fr 1.1fr; }
+}
+.years-table .year-row { cursor: pointer; }
+.years-table .year-row:hover td { background: rgba(255, 255, 255, 0.025); }
+.years-table .year-row.active td { background: rgba(255, 255, 255, 0.045); }
+.years-table .year-row.active .cell-head strong { color: var(--accent, var(--ink)); }
+.years-table .cell-head .sub { margin-left: 8px; }
+.pad-note { padding: 12px 20px 16px; margin: 0; }
+tr[tabindex]:focus-visible { outline: 2px solid var(--focus, #6ea8fe); outline-offset: -2px; }
+#taxBody .cell-head .date-tag { margin-left: 8px; }
+@media (max-width: 760px) { #taxBody .cell-head .chev { margin-right: 4px; } }
+@media (max-width: 760px) {
+  .years-table .year-row.active { background: rgba(255, 255, 255, 0.045); }
+  .years-table .year-row.active td, .years-table .year-row:hover td { background: none; }
+}

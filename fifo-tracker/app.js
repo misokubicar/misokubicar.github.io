@@ -75,6 +75,8 @@
     expanded: new Set(),
     // Open groups in the overview splits, e.g. 'sector:tech'.
     splitOpen: new Set(),
+    // Open sale groups in the sales table (broker|ticker|date).
+    saleOpen: new Set(),
     lotsBroker: 'ALL',
     lotsType: 'ALL',
     posType: 'ALL',
@@ -195,6 +197,8 @@
   const isPlainObject = (o) => o && typeof o === 'object' && !Array.isArray(o);
   const isIsoDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}/.test(s);
 
+  const BROKER_SRCS = ['t212', 'xtb-closed', 'xtb-open', 'xtb-cash'];
+
   function normalizeTx(tx) {
     if (!isPlainObject(tx) || !isIsoDate(tx.date)) return null;
     const type = String(tx.type || '').toUpperCase();
@@ -203,11 +207,18 @@
     const ticker = E.cleanTicker(tx.ticker);
     if (!['BUY', 'SELL', 'SPLIT'].includes(type) || !ticker || !(qty > 0) || !(priceEur >= 0)) return null;
     if (type === 'SPLIT' && !(Number(tx.ratio) > 0)) return null;
-    const date = tx.date.slice(0, 10);
+    let date = tx.date.slice(0, 10);
+    let datetime = typeof tx.datetime === 'string' ? tx.datetime : date;
+    // Imported trades carry the broker's UTC time: their date is the Slovak calendar day
+    // (also fixes data saved by builds that used the UTC date).
+    if (BROKER_SRCS.includes(tx.src) && Number.isFinite(tx.ts)) {
+      const local = E.skLocal(tx.ts);
+      if (local) { date = local.date; datetime = local.datetime; }
+    }
     const out = {
       id: String(tx.id || uid('tx')),
       date,
-      datetime: typeof tx.datetime === 'string' ? tx.datetime : date,
+      datetime,
       ts: Number.isFinite(tx.ts) ? tx.ts : E.isoMs(date),
       broker: String(tx.broker || 'XTB'),
       type,
@@ -1941,15 +1952,15 @@
   }
 
   function currentFiling() {
-    const years = filingYears();
+    const years = overviewYears();
     const prev = String(Number(calc.today.slice(0, 4)) - 1);
     if (!years.includes(ui.filingYear)) ui.filingYear = years.includes(prev) ? prev : (years[0] || calc.today.slice(0, 4));
-    return E.taxFiling(calc, data.dividends, data.income, ui.filingYear, { divRatePct: data.settings.divTaxRate, healthRatePct: data.settings.healthPct, meta: data.meta });
+    return filingFor(ui.filingYear);
   }
 
   function renderFiling() {
     const sel = $('#filingYear');
-    const years = filingYears();
+    const years = overviewYears();
     const f = currentFiling();
     sel.innerHTML = years.map((y) => `<option value="${esc(y)}">${esc(y)}</option>`).join('');
     sel.value = ui.filingYear;
@@ -1979,7 +1990,7 @@
           ${line(t('file.result'), fmtSignedEur(s.result), plClass(s.result))}
           ${line(t('file.exemption'), fmtEur(s.exemptionUsed), '', t('file.exemptionNote'))}
           ${line(t('file.base'), fmtEur(s.base), 'fl-strong')}
-          ${line(t('file.tax19'), fmtEur(s.tax), 'fl-strong')}
+          ${line(t('file.tax19'), fmtEur(s.tax), 'fl-strong', E.taxBand19(f.year) ? t('file.band', { v: fmtEur(E.taxBand19(f.year)) }) : t('file.bandUnknown'))}
           ${line(t('file.health', { r: localNum(s.healthRatePct) }), fmtEur(s.health), 'fl-muted', healthNote)}
           ${line(t('file.exemptSales'), `${fmtEur(s.exemptProceeds)} · ${fmtSignedEur(s.exemptResult)}`, 'fl-muted', t('file.exemptSalesNote'))}
         </section>
@@ -2162,6 +2173,7 @@
     const search = ui.lotsSearch.trim().toUpperCase();
     const rows = calc.openLots.filter((l) =>
       (!search || l.ticker.includes(search)) && (ui.lotsBroker === 'ALL' || l.broker === ui.lotsBroker) && typeMatches(l.ticker, ui.lotsType));
+    renderLotStats(rows);
     const L = (k) => esc(t(k));
     $('#lotsBody').innerHTML = rows.length
       ? rows
@@ -2189,9 +2201,122 @@
       : emptyRow(9, 'lots.empty');
   }
 
+  // Lots tab summary: what is already exempt, what still waits, and what selling the waiting
+  // lots today would cost (on top of this year's taxable result so far).
+  function renderLotStats(rows) {
+    const free = rows.filter((l) => l.isFree);
+    const wait = rows.filter((l) => !l.isFree);
+    const v = (list, f) => sum(list, f);
+    const year = calc.today.slice(0, 4);
+    const ytd = ytdTaxable();
+    const waitPl = v(wait, (l) => l.unrealized);
+    const before = E.securitiesTax(ytd);
+    const after = E.securitiesTax(ytd + waitPl);
+    const healthPct = healthPctFor(year);
+    // Selling the waiting lots at a net loss lowers this year's tax; the card shows only extra cost.
+    const extra = Math.max(0, (after.tax - before.tax) + (after.base - before.base) * (healthPct / 100));
+    const next = wait.slice().sort((a, b) => a.daysLeft - b.daysLeft)[0];
+    const card = (label, value, sub, cls, valueCls) => `
+      <article class="stat ${cls || ''}">
+        <span class="kpi-label">${esc(label)}</span>
+        <strong class="${valueCls || ''}">${esc(value)}</strong>
+        <span class="kpi-sub">${esc(sub)}</span>
+      </article>`;
+    $('#lotStats').innerHTML = [
+      card(`${t('lotsum.free')} · ${plural('n.lot', free.length)}`, fmtEur(v(free, (l) => l.marketValue)), t('lotsum.flow', { v: fmtEur(v(free, (l) => l.marketValue)), p: fmtSignedEur(v(free, (l) => l.unrealized)) }), 'accent-good'),
+      card(`${t('lotsum.wait')} · ${plural('n.lot', wait.length)}`, fmtEur(v(wait, (l) => l.marketValue)), t('lotsum.flow', { v: fmtEur(v(wait, (l) => l.marketValue)), p: fmtSignedEur(waitPl) }), 'accent-warn'),
+      card(t('lotsum.taxNow'), fmtEur(extra), t('lotsum.taxNowSub', { r: localNum(19), h: localNum(healthPct) })),
+      next
+        ? card(t('lotsum.next'), fmtDate(next.taxFreeFrom), t('lotsum.nextSub', { tk: next.ticker, v: fmtSignedEur(next.unrealized) }))
+        : card(t('lotsum.next'), '–', t('lotsum.none')),
+    ].join('');
+  }
+
   // ---------------------------------------------------------------------------
   // Tab: Sales & tax
   // ---------------------------------------------------------------------------
+
+  // Every year with a sale, dividend or interest, plus the running year.
+  function overviewYears() {
+    const ys = new Set(filingYears());
+    ys.add(calc.today.slice(0, 4));
+    return Array.from(ys).sort().reverse();
+  }
+
+  function filingFor(year) {
+    return E.taxFiling(calc, data.dividends, data.income, year, { divRatePct: data.settings.divTaxRate, healthRatePct: data.settings.healthPct, meta: data.meta });
+  }
+
+  function renderYears() {
+    const running = calc.today.slice(0, 4);
+    $('#yearsBody').innerHTML = overviewYears().map((y) => {
+      const f = filingFor(y);
+      const s = f.securities;
+      const other = sum(f.dividends, (d) => d.topup) + f.interest.skTax;
+      const pay = s.tax + s.health + other;
+      const active = y === ui.filingYear;
+      return `
+        <tr class="year-row${active ? ' active' : ''}" data-action="pick-year" data-year="${esc(y)}" tabindex="0" aria-current="${active}">
+          <td class="cell-head" data-label="${esc(t('years.year'))}"><strong>${esc(y)}</strong>${y === running ? `<span class="sub">${esc(t('years.running'))}</span>` : ''}</td>
+          ${plCell(t('years.taxable'), s.result)}
+          ${plCell(t('years.exempt'), s.exemptResult)}
+          <td class="num" data-label="${esc(t('years.base'))}">${esc(fmtEur(s.base))}</td>
+          <td class="num" data-label="${esc(t('years.tax'))}">${esc(fmtEur(s.tax))}</td>
+          <td class="num" data-label="${esc(t('years.health'))}">${esc(fmtEur(s.health))}<span class="sub">${esc(localNum(s.healthRatePct))} %</span></td>
+          <td class="num" data-label="${esc(t('years.other'))}">${esc(fmtEur(other))}</td>
+          <td class="num strong" data-label="${esc(t('years.pay'))}">${esc(fmtEur(pay))}</td>
+        </tr>`;
+    }).join('');
+  }
+
+  // Sales grouped per broker + ticker + day; each group lists the lots FIFO matched.
+  function saleGroups(rows) {
+    const map = new Map();
+    for (const r of rows) {
+      const k = `${r.broker}|${r.ticker}|${r.sellDate}`;
+      if (!map.has(k)) map.set(k, { key: k, broker: r.broker, ticker: r.ticker, sellDate: r.sellDate, parts: [] });
+      map.get(k).parts.push(r);
+    }
+    return Array.from(map.values()).map((g) => {
+      g.parts.sort((a, b) => a.buyDate.localeCompare(b.buyDate));
+      g.qty = sum(g.parts, (p) => p.qty);
+      g.cost = sum(g.parts, (p) => p.buyValue);
+      g.proceeds = sum(g.parts, (p) => p.sellValue);
+      g.pl = g.proceeds - g.cost;
+      const free = g.parts.filter((p) => p.taxFree).length;
+      g.status = free === g.parts.length ? 'free' : free === 0 ? 'tax' : 'mixed';
+      g.firstBuy = g.parts[0].buyDate;
+      g.lastBuy = g.parts[g.parts.length - 1].buyDate;
+      g.minDays = Math.min(...g.parts.map((p) => p.daysHeld));
+      g.maxDays = Math.max(...g.parts.map((p) => p.daysHeld));
+      return g;
+    }).sort((a, b) => b.sellDate.localeCompare(a.sellDate) || a.ticker.localeCompare(b.ticker));
+  }
+
+  function saleStatus(status) {
+    if (status === 'free') return `<span class="status s-free">${esc(t('status.free'))}</span>`;
+    if (status === 'tax') return `<span class="status s-tax">${esc(t('status.taxable'))}</span>`;
+    return `<span class="status s-wait">${esc(t('sales.mixed'))}</span>`;
+  }
+
+  function saleDetailRow(g) {
+    const L = (k) => esc(t(k));
+    const rows = g.parts.map((p) => `
+      <div class="lot sale-lot">
+        <div class="lot-date"><strong>${esc(fmtDate(p.buyDate))}</strong></div>
+        <div class="lot-cell" data-label="${L('col.qty')}">${esc(fmtQty(p.qty))} ${esc(t('sh'))}</div>
+        <div class="lot-cell" data-label="${L('sales.buyPrice')}">${esc(fmtEur(p.buyPriceEur))}</div>
+        <div class="lot-cell" data-label="${L('sales.sellPrice')}">${esc(fmtEur(p.sellPriceEur))}</div>
+        <div class="lot-cell" data-label="${L('col.cost')}">${esc(fmtEur(p.buyValue))}</div>
+        <div class="lot-cell" data-label="${L('col.proceeds')}">${esc(fmtEur(p.sellValue))}</div>
+        <div class="lot-cell" data-label="${L('col.pl')}"><span class="${plClass(p.pl)} strong">${esc(fmtSignedEur(p.pl))}</span></div>
+        <div class="lot-cell" data-label="${L('col.held')}">${esc(t('days', { n: p.daysHeld }))}</div>
+        <div class="lot-cell lot-status">${p.taxFree ? `<span class="status s-free">${esc(t('status.free'))}</span>` : `<span class="status s-tax">${esc(t('status.taxable'))}</span>`}<span class="sub">${esc(t('status.from', { date: fmtDate(p.taxFreeFrom) }))}</span></div>
+      </div>`).join('');
+    return `<tr class="lot-detail"><td colspan="10"><div class="lots-grid sales-grid"><div class="lot sale-lot lot-head" aria-hidden="true">
+      <div>${L('col.bought')}</div><div>${L('col.qty')}</div><div>${L('sales.buyPrice')}</div><div>${L('sales.sellPrice')}</div><div>${L('col.cost')}</div><div>${L('col.proceeds')}</div><div>${L('col.pl')}</div><div>${L('col.held')}</div><div>${L('col.status')}</div>
+      </div>${rows}</div></td></tr>`;
+  }
 
   function renderTax() {
     const years = Array.from(new Set(calc.realized.map((r) => r.year))).sort().reverse();
@@ -2228,26 +2353,37 @@
     ].join('');
 
     const L = (k) => esc(t(k));
-    $('#taxBody').innerHTML = rep.rows.length
-      ? rep.rows
-        .map((r) => `
-          <tr>
-            <td class="cell-head" data-label="${L('col.sold')}"><span class="ticker mobile-only">${esc(r.ticker)}</span>${r.broker === 'XTB' && isCfd(r.ticker) ? `<span class="mobile-only">${cfdBadge()}</span>` : ''}<span class="date-tag">${esc(fmtDate(r.sellDate))}</span></td>
-            <td data-label="${L('col.bought')}">${esc(fmtDate(r.buyDate))}</td>
-            <td data-label="${L('col.broker')}">${brokerBadge(r.broker)}</td>
-            <td class="hide-mobile" data-label="${L('col.ticker')}"><span class="ticker">${esc(r.ticker)}</span>${r.broker === 'XTB' && isCfd(r.ticker) ? cfdBadge() : ''}</td>
-            <td class="num" data-label="${L('col.qty')}">${esc(fmtQty(r.qty))}</td>
-            <td class="num" data-label="${L('col.cost')}">${esc(fmtEur(r.buyValue))}</td>
-            <td class="num" data-label="${L('col.proceeds')}">${esc(fmtEur(r.sellValue))}</td>
-            ${plCell(t('col.pl'), r.pl)}
-            <td class="num" data-label="${L('col.held')}">${esc(t('days', { n: r.daysHeld }))}</td>
-            <td class="num" data-label="${L('col.status')}">${r.taxFree
-              ? `<span class="status s-free">${esc(t('status.free'))}</span>`
-              : `<span class="status s-tax">${esc(t('status.taxable'))}</span>`}</td>
-          </tr>`)
+    const groups = saleGroups(rep.rows);
+    $('#salesCount').textContent = `${plural('n.sale', groups.length)} · ${plural('n.lot', rep.rows.length)}`;
+    const allOpen = groups.length > 0 && groups.every((g) => ui.saleOpen.has(g.key));
+    $('#salesExpandAll').textContent = t(allOpen ? 'pos.collapseAll' : 'pos.expandAll');
+    $('#salesExpandAll').hidden = !groups.length;
+    const chev = '<span class="chev" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>';
+    $('#taxBody').innerHTML = groups.length
+      ? groups
+        .map((g) => {
+          const open = ui.saleOpen.has(g.key);
+          const cfd = g.broker === 'XTB' && isCfd(g.ticker) ? cfdBadge() : '';
+          const bought = g.firstBuy === g.lastBuy ? fmtDate(g.firstBuy) : `${fmtDate(g.firstBuy)} – ${fmtDate(g.lastBuy)}`;
+          const held = g.minDays === g.maxDays ? t('days', { n: g.minDays }) : `${g.minDays}–${t('days', { n: g.maxDays })}`;
+          return `
+          <tr class="pos-row${open ? ' open' : ''}" data-action="toggle-sale" data-key="${esc(g.key)}" aria-expanded="${open}" tabindex="0">
+            <td class="cell-head" data-label="${L('col.sold')}">${chev}<span class="ticker mobile-only">${esc(g.ticker)}</span>${cfd ? `<span class="mobile-only">${cfd}</span>` : ''}<span class="date-tag">${esc(fmtDate(g.sellDate))}</span></td>
+            <td data-label="${L('col.bought')}">${esc(bought)}${g.parts.length > 1 ? `<span class="sub">${esc(plural('n.lot', g.parts.length))}</span>` : ''}</td>
+            <td data-label="${L('col.broker')}">${brokerBadge(g.broker)}</td>
+            <td class="hide-mobile" data-label="${L('col.ticker')}"><span class="ticker">${esc(g.ticker)}</span>${cfd}</td>
+            <td class="num" data-label="${L('col.qty')}">${esc(fmtQty(g.qty))}</td>
+            <td class="num" data-label="${L('col.cost')}">${esc(fmtEur(g.cost))}</td>
+            <td class="num" data-label="${L('col.proceeds')}">${esc(fmtEur(g.proceeds))}</td>
+            ${plCell(t('col.pl'), g.pl)}
+            <td class="num" data-label="${L('col.held')}">${esc(held)}</td>
+            <td class="num" data-label="${L('col.status')}">${saleStatus(g.status)}</td>
+          </tr>${open ? saleDetailRow(g) : ''}`;
+        })
         .join('')
       : emptyRow(10, 'tax.empty');
     renderFiling();
+    renderYears();
     renderSimulation();
     renderTips();
   }
@@ -3043,8 +3179,8 @@
     const rep = E.taxReport(calc.realized, ui.taxYear);
     csvExport(
       `fifo-sales-${ui.taxYear === 'ALL' ? 'all' : ui.taxYear}.csv`,
-      [t('col.sold'), t('col.bought'), t('col.broker'), t('col.ticker'), t('col.qty'), `${t('col.cost')} (EUR)`, `${t('col.proceeds')} (EUR)`, `${t('col.pl')} (EUR)`, t('col.held'), t('col.status')],
-      rep.rows.map((r) => [r.sellDate, r.buyDate, r.broker, r.ticker, localNum(r.qty), r.buyValue, r.sellValue, r.pl, String(r.daysHeld), t(r.taxFree ? 'status.free' : 'status.taxable')])
+      [t('col.sold'), t('col.bought'), t('col.broker'), t('col.ticker'), t('col.qty'), `${t('sales.buyPrice')} (EUR)`, `${t('sales.sellPrice')} (EUR)`, `${t('col.cost')} (EUR)`, `${t('col.proceeds')} (EUR)`, `${t('col.pl')} (EUR)`, t('col.held'), t('sales.freeFrom'), t('col.status')],
+      rep.rows.map((r) => [r.sellDate, r.buyDate, r.broker, r.ticker, localNum(r.qty), r.buyPriceEur, r.sellPriceEur, r.buyValue, r.sellValue, r.pl, String(r.daysHeld), r.taxFreeFrom, t(r.taxFree ? 'status.free' : 'status.taxable')])
     );
   }
 
@@ -3143,6 +3279,7 @@
     load();
     ui.expanded = new Set();
     ui.splitOpen = new Set();
+    ui.saleOpen = new Set();
     ui.simPos = '';
     ui.simQty = '';
     ui.simPrice = '';
@@ -3335,6 +3472,31 @@
       else ui.expanded.add(tk);
       renderPositionsTable();
     },
+    'toggle-sale': (el, e) => {
+      if (e.target.closest('input, button, a')) return;
+      const k = el.dataset.key;
+      if (ui.saleOpen.has(k)) ui.saleOpen.delete(k);
+      else ui.saleOpen.add(k);
+      renderTax();
+      const again = [...document.querySelectorAll('[data-action="toggle-sale"]')].find((r) => r.dataset.key === k);
+      if (again) again.focus();
+    },
+    'sales-expand-all': () => {
+      const keys = saleGroups(E.taxReport(calc.realized, ui.taxYear).rows).map((g) => g.key);
+      const allOpen = keys.every((k) => ui.saleOpen.has(k));
+      ui.saleOpen = allOpen ? new Set() : new Set(keys);
+      renderTax();
+    },
+    'pick-year': (el) => {
+      const y = el.dataset.year;
+      ui.filingYear = y;
+      ui.taxYear = calc.realized.some((r) => r.year === y) ? y : ui.taxYear;
+      renderTax();
+      const again = [...document.querySelectorAll('[data-action="pick-year"]')].find((r) => r.dataset.year === y);
+      if (again) again.focus({ preventScroll: true });
+      const card = $('#filingCard');
+      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    },
     'split-toggle': (el) => {
       const k = el.dataset.split;
       if (ui.splitOpen.has(k)) ui.splitOpen.delete(k);
@@ -3440,6 +3602,15 @@
         e.preventDefault();
         actions[el.dataset.action](el, e);
       }
+    });
+
+    // Table rows that open or pick something also work with Enter / Space.
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const row = e.target.closest && e.target.closest('tr[tabindex][data-action]');
+      if (!row || e.target !== row || !actions[row.dataset.action]) return;
+      e.preventDefault();
+      actions[row.dataset.action](row, e);
     });
 
     // Arrow-key navigation between tabs.

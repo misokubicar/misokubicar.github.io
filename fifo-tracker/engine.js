@@ -81,6 +81,31 @@
     return Number.isNaN(dt.getTime()) ? null : fromDate(dt);
   }
 
+  // Brokers export times in UTC, but the tax year and the 1-year test follow the Slovak
+  // calendar: a trade at 23:30 UTC on 31 Dec is already 1 Jan in Bratislava.
+  let skFormatter = null;
+  function skLocal(ts) {
+    if (!Number.isFinite(ts)) return null;
+    try {
+      skFormatter = skFormatter || new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Europe/Bratislava', year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+      });
+      const p = {};
+      skFormatter.formatToParts(new Date(ts)).forEach((x) => { p[x.type] = x.value; });
+      const date = `${p.year}-${p.month}-${p.day}`;
+      return { date, datetime: `${date} ${p.hour}:${p.minute}:${p.second}` };
+    } catch (e) {
+      return null; // no time zone data: keep the UTC date
+    }
+  }
+  // A parsed UTC time with its date and clock moved to Slovak local time (ts unchanged).
+  function utcToSk(dt) {
+    if (!dt) return dt;
+    const local = skLocal(dt.ts);
+    return local ? { ...dt, utcDate: dt.date, ...local } : dt;
+  }
+
   // ---------------------------------------------------------------------------
   // Dates and the Slovak 1-year holding test
   // ---------------------------------------------------------------------------
@@ -1020,6 +1045,15 @@
     return Number(String(year).slice(0, 4)) >= 2026 ? 16 : 15;
   }
 
+  // Upper end of the 19 % band of an individual's tax base (§ 15 písm. a): employment, rental
+  // and § 8 income (incl. sales of securities) TOGETHER. Above it 25 % (and from 2026 also
+  // 30 % and 35 %). 2024 and 2025: 176,8 × životné minimum; 2026: 154,8 × 284,13 € (Finančná
+  // správa). Later years depend on the životné minimum of that year: null = not known yet.
+  const TAX_BAND_19 = { 2024: 47537.98, 2025: 48441.43, 2026: 43983.32 };
+  function taxBand19(year) {
+    return TAX_BAND_19[Number(String(year).slice(0, 4))] || null;
+  }
+
   // XTB "Category" of a real stock or ETF. Any other category from an XTB export (CFD, index,
   // FX, commodity, crypto) is a derivative, not a security: the holding test and the 500 €
   // exemption do not apply to it the same way. The calculation still treats it as a security.
@@ -1208,6 +1242,9 @@
       return null;
     };
 
+    // Current XTB exports state "(UTC)" in the headers; only then move times to Slovak time.
+    const isUtc = names.some((n) => getRows(n).slice(0, 15).some((row) => Array.isArray(row) && row.some((c) => /\(utc\)/i.test(String(c || '')))));
+    const xtbTime = (v) => (isUtc ? utcToSk(parseDateTime(v)) : parseDateTime(v));
     const closed = locate('closed position', isClosedHeader, []);
     const open = locate('open position', (h) => isOpenHeader(h) && !isClosedHeader(h), closed ? [closed.name] : []);
     const cash = locate('cash operation', isCashHeader, []);
@@ -1264,7 +1301,7 @@
         if (!row || !row.length) continue;
         const type = String(cell(row, c.type) || '').trim().toLowerCase();
         if (!type || type === 'total') continue;
-        const dt = parseDateTime(cell(row, c.time));
+        const dt = xtbTime(cell(row, c.time));
         const ticker = cleanTicker(cell(row, c.ticker));
         const amount = acc(parseNum(cell(row, c.amount)), dt && dt.date);
         const comment = String(cell(row, c.comment) || '');
@@ -1277,7 +1314,7 @@
           continue;
         }
         if (type.includes('dividend') || type.includes('divident')) {
-          if (amount > 0 && ticker) dividends.push({ date: dt.date, ticker, posId, opId, gross: amount, tax: 0 });
+          if (amount > 0 && ticker) dividends.push({ date: dt.date, keyDate: dt.utcDate || dt.date, ticker, posId, opId, gross: amount, tax: 0 });
           continue;
         }
         if (type.includes('free funds interest tax')) {
@@ -1285,7 +1322,7 @@
           continue;
         }
         if (type.includes('interest')) {
-          interest.push({ date: dt.date, opId, gross: amount });
+          interest.push({ date: dt.date, keyDate: dt.utcDate || dt.date, opId, gross: amount });
           continue;
         }
         if (type.includes('sec fee') || type.includes('commission') || type.includes('transaction fee')) {
@@ -1333,7 +1370,7 @@
       const seen = {};
       for (const d of dividends) {
         const tax = Math.min(d.gross, Math.max(0, round(d.tax, 4)));
-        const base = `XTB_DIV_${d.date}_${d.ticker}_${d.gross.toFixed(4)}_${tax.toFixed(4)}`;
+        const base = `XTB_DIV_${d.keyDate || d.date}_${d.ticker}_${d.gross.toFixed(4)}_${tax.toFixed(4)}`;
         seen[base] = (seen[base] || 0) + 1;
         out.divs.push({
           date: d.date,
@@ -1357,7 +1394,7 @@
           grossEur: round(it.gross, 4),
           taxEur: tax,
           netEur: round(it.gross - tax, 4),
-          dedupKey: it.opId ? `XTB_INT_${it.opId}` : `XTB_INT_${it.date}_${it.gross.toFixed(4)}`,
+          dedupKey: it.opId ? `XTB_INT_${it.opId}` : `XTB_INT_${it.keyDate || it.date}_${it.gross.toFixed(4)}`,
         });
       }
     }
@@ -1397,7 +1434,7 @@
 
         const qty = Math.abs(parseNum(cell(row, c.vol)));
         if (qty > EPS) out.openQty[ticker] = round((out.openQty[ticker] || 0) + qty, 6);
-        const dt = parseDateTime(cell(row, c.openTime));
+        const dt = xtbTime(cell(row, c.openTime));
         if (!(qty > EPS) || !dt) continue;
 
         const openPrice = parseNum(cell(row, c.openPrice));
@@ -1470,8 +1507,8 @@
         if (type !== 'BUY') { out.stats.ignored++; continue; }
 
         const qty = Math.abs(parseNum(cell(row, c.vol)));
-        const openDt = parseDateTime(cell(row, c.openTime));
-        const closeDt = parseDateTime(cell(row, c.closeTime));
+        const openDt = xtbTime(cell(row, c.openTime));
+        const closeDt = xtbTime(cell(row, c.closeTime));
         if (!(qty > EPS) || !openDt || !closeDt) continue;
 
         const openPrice = parseNum(cell(row, c.openPrice));
@@ -1588,7 +1625,7 @@
     const splits = {};
     rows.forEach((row) => {
       const action = String(row[c.action] || '').trim().toLowerCase();
-      const dt = parseDateTime(row[c.time]);
+      const dt = utcToSk(parseDateTime(row[c.time]));
       const ticker = cleanTicker(row[c.ticker]);
       const rowId = c.id ? String(row[c.id] || '').trim() : '';
       if (!dt) { out.stats.ignored++; return; }
@@ -1694,7 +1731,7 @@
         grossEur: round(netConv.eur + whtConv.eur, 4),
         taxEur: round(whtConv.eur, 4),
         netEur: round(netConv.eur, 4),
-        dedupKey: `T212_DIV_${rowId || `${dt.date}_${ticker}_${netRaw.toFixed(4)}_${wht.toFixed(4)}`}`,
+        dedupKey: `T212_DIV_${rowId || `${dt.utcDate || dt.date}_${ticker}_${netRaw.toFixed(4)}_${wht.toFixed(4)}`}`,
       });
     });
 
@@ -2053,6 +2090,8 @@
     parseNum,
     parseDateTime,
     isoMs,
+    skLocal,
+    utcToSk,
     localTodayIso,
     addDays,
     daysBetween,
@@ -2082,6 +2121,7 @@
     simulateSale,
     taxTips,
     healthRatePct,
+    taxBand19,
     isCfdCategory,
     taxFiling,
     dividendForecast,
