@@ -147,12 +147,20 @@
     return Number.isFinite(tx.ts) ? tx.ts : isoMs(tx.date);
   }
 
-  // Chronological; on an identical timestamp a BUY always goes before a SELL.
+  // Chronological; on an identical timestamp BUY, then SPLIT, then SELL. Trades in the same
+  // second (partial fills, one XTB position closed in parts) are ordered by the broker's own
+  // key (position / order ID), never by the random import id, so the same exports give the
+  // same lots to the cent on every device and after every re-import.
+  const TYPE_RANK = { BUY: 0, SPLIT: 1, SELL: 2 };
+  const KEY_ORDER = new Intl.Collator('en', { numeric: true });
   function sortTransactions(txs) {
     return [...txs].sort((a, b) => {
       const d = txTs(a) - txTs(b);
       if (d !== 0) return d;
-      if (a.type !== b.type) return a.type === 'BUY' ? -1 : 1;
+      const r = (TYPE_RANK[a.type] ?? 1) - (TYPE_RANK[b.type] ?? 1);
+      if (r !== 0) return r;
+      const k = KEY_ORDER.compare(String(a.dedupKey || ''), String(b.dedupKey || ''));
+      if (k !== 0) return k;
       return String(a.id).localeCompare(String(b.id));
     });
   }

@@ -12,7 +12,10 @@
   const PROFILES_KEY = 'fifo-tracker:profiles';
   // The private link that switches a device to the full app (data still stays on that device).
   const APP_URL = 'https://misokubicar.github.io/fifo-tracker/?app=1';
-  const QR_LIB = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
+  // Libraries from CDNs are pinned and checked (SRI): a changed file on the CDN is refused, never run.
+  // '?sri=1' gives them new cache keys, so a copy cached without CORS by an older service worker is never reused.
+  const QR_LIB = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js?sri=1';
+  const QR_SRI = 'sha384-3zSEDfvllQohrq0PHL1fOXJuC/jSOO34H46t6UQfobFOmxE5BpjjaIJY5F2/bMnU';
   const V2_KEYS = {
     TXS: 'fifo_tracker_v2_txs',
     DIVS: 'fifo_tracker_v2_divs',
@@ -23,8 +26,8 @@
     LAST_SYNC: 'fifo_tracker_v2_last_sync',
   };
   const LIBS = {
-    xlsx: { url: 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js', global: 'XLSX' },
-    papa: { url: 'https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js', global: 'Papa' },
+    xlsx: { url: 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js?sri=1', global: 'XLSX', sri: 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT' },
+    papa: { url: 'https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js?sri=1', global: 'Papa', sri: 'sha384-D/t0ZMqQW31H3az8ktEiNb39wyKnS82iFY52QPACM+IjKW3jDUhyIgh2PApRqJZs' },
   };
   const BROKER_NAMES = { XTB: 'XTB', T212: 'Trading 212' };
   const PRICE_SOURCES = ['xtb', 'manual', 'google', 'trade', 'av'];
@@ -435,6 +438,8 @@
       libPromises[name] = new Promise((resolve, reject) => {
         const s = document.createElement('script');
         s.src = lib.url;
+        s.integrity = lib.sri;
+        s.crossOrigin = 'anonymous';
         s.async = true;
         s.onload = () => resolve(window[lib.global]);
         s.onerror = () => {
@@ -2629,7 +2634,13 @@
     const Papa = await loadLib('papa');
     const start = E.addDays(fromIso, -14);
     const url = `https://data-api.ecb.europa.eu/service/data/EXR/D.${encodeURIComponent(currency)}.EUR.SP00.A?startPeriod=${start}&endPeriod=${toIso}&format=csvdata&detail=dataonly`;
-    const res = await fetch(url);
+    let res;
+    try {
+      res = await fetch(url);
+    } catch (e) {
+      // Offline or the ECB service did not answer: say so instead of a bare "Failed to fetch".
+      throw new Error(t('fx.error', { cur: currency, msg: t('fx.offline') }));
+    }
     if (!res.ok) throw new Error(t('fx.error', { cur: currency, msg: `HTTP ${res.status}` }));
     const parsed = Papa.parse(await res.text(), { header: true, skipEmptyLines: true });
     const pts = (parsed.data || [])
@@ -3377,6 +3388,8 @@
     qrDone = true;
     const script = document.createElement('script');
     script.src = QR_LIB;
+    script.integrity = QR_SRI;
+    script.crossOrigin = 'anonymous';
     script.async = true;
     script.onload = () => {
       try {
