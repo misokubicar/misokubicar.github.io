@@ -1,0 +1,120 @@
+body {
+    font-family: "Times New Roman", Times, Georgia, serif;
+    font-size: 12pt;
+    line-height: 1.5;
+    color: #000000;
+    background-color: #ffffff;
+    margin: 0;
+    padding: 1cm;
+}
+
+/* Skrytie navigačných, bočných a interaktívnych častí pri tlači */
+.site-header,
+.site-nav,
+.sidebar,
+.post-footer,
+.site-footer,
+.form-section,
+.pagination-nav,
+.user-box,
+.article-actions,
+.comment-form,
+#btShowCommentForm,
+.read-more,
+.hiddenElm,
+.toast-container,
+.lightbox,
+.hero-actions,
+.feature-grid,
+.skeleton,
+.gallery-section,
+.hero-media,
+.sidebar-photo,
+.article-thumb,
+nav,
+aside {
+    display: none;
+}
+
+.page-layout,
+.main-content,
+.post-card {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background-color: #ffffff;
+    color: #000000;
+}
+
+h1,
+h2,
+h3 {
+    font-family: "Times New Roman", Times, Georgia, serif;
+    color: #000000;
+    background-color: #ffffff;
+    page-break-after: avoid;
+}
+
+h1 {
+    font-size: 18pt;
+    margin-bottom: 10pt;
+}
+
+h2 {
+    font-size: 14pt;
+    margin-top: 12pt;
+    margin-bottom: 6pt;
+}
+
+p,
+ul,
+ol {
+    font-family: "Times New Roman", Times, Georgia, serif;
+    color: #000000;
+    background-color: #ffffff;
+    max-width: 100%;
+    margin-bottom: 8pt;
+}
+
+a {
+    color: #000000;
+    background-color: #ffffff;
+    text-decoration: underline;
+}
+
+img {
+    max-width: 12cm;
+    height: auto;
+    display: block;
+    margin: 10pt 0;
+}
+
+.logo {
+    width: 3cm;
+    height: 5cm;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 12pt 0;
+}
+
+caption {
+    font-weight: bold;
+    text-align: left;
+    margin-bottom: 4pt;
+    color: #000000;
+    background-color: #ffffff;
+}
+
+th,
+td {
+    border: 1pt solid #000000;
+    padding: 4pt 6pt;
+    text-align: left;
+    color: #000000;
+    background-color: #ffffff;
+}

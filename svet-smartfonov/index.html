@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Svet smartfónov: dynamický blog o výbere smartfónov, výdrži batérie a ohybných displejoch.">
+    <meta name="theme-color" content="#0f172a">
+    <title>Svet smartfónov – Dynamický blog</title>
+    <link rel="icon" href="public/img/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="public/css/screenStyle.css" media="screen">
+    <link rel="stylesheet" href="public/css/printStyle.css" media="print">
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body id="menuTitle">
+<header class="site-header">
+    <div class="header-inner">
+        <a href="#welcome" class="site-brand" aria-label="Svet smartfónov, úvod">
+            <img src="public/img/favicon.svg" alt="" class="brand-logo" width="28" height="28">
+            <span>Svet <span class="gradient-text">smartfónov</span></span>
+        </a>
+        <nav class="site-nav" aria-label="Hlavná navigácia">
+            <a href="#welcome" class="nav-link" data-route="welcome">Domov</a>
+            <a href="#articles" class="nav-link" data-route="articles">Články</a>
+            <a href="#opinions" class="nav-link" data-route="opinions">Názory návštevníkov</a>
+            <a href="#addOpinion" class="nav-link" data-route="addOpinion">Pridať názor</a>
+            <a href="#artInsert" class="nav-link" data-route="artInsert">Pridať článok</a>
+        </nav>
+        <div class="user-box" aria-live="polite">
+            <div id="googleSignInButton"></div>
+            <div id="googleSignedIn" class="signed-in hiddenElm">
+                <img id="googleUserPicture" class="user-avatar hiddenElm" alt="" referrerpolicy="no-referrer">
+                <span>Prihlásený: <strong id="googleUserName"></strong></span>
+                <button type="button" id="btSignOut" class="btn btn-small">Odhlásiť sa</button>
+            </div>
+        </div>
+    </div>
+</header>
+
+<div class="page-layout">
+    <main id="router-view" class="main-content"></main>
+
+    <aside class="sidebar">
+        <section class="sidebar-box">
+            <h2>O autorovi</h2>
+            <p>Študent hospodárskej informatiky na FEI TUKE. Zaujímam sa o moderný hardvér, efektivitu a technológie v praxi.</p>
+        </section>
+        <section class="sidebar-box">
+            <h2>Môj aktuálny výber</h2>
+            <button type="button" class="sidebar-photo" data-full="public/img/s26-ultra-zadok.jpg"
+                    data-caption="Galaxy S26 Ultra, zadná strana s fotoaparátmi (ilustračná fotografia)">
+                <img src="public/img/s26-ultra-zadok.jpg" alt="Zadná strana Galaxy S26 Ultra" width="720" height="960" loading="lazy">
+            </button>
+            <ul>
+                <li>Smartfón: Galaxy S26 Ultra</li>
+                <li>Hodinky: Galaxy Watch 8</li>
+                <li>Slúchadlá: Galaxy Buds 3 Pro</li>
+            </ul>
+        </section>
+    </aside>
+</div>
+
+<footer class="site-footer">
+    <p>Autor: <a href="mailto:misokubicar@gmail.com">Michal Kubičár</a> | FEI TUKE 2026</p>
+    <p class="footer-note">Fotografie: Wikimedia Commons (licencia CC BY-SA 4.0), autori sú uvedení na <a href="#welcome">úvodnej stránke</a> v galérii.</p>
+</footer>
+
+<!-- Zväčšená fotografia z galérie -->
+<dialog id="lightbox" class="lightbox" aria-label="Zväčšená fotografia">
+    <button type="button" class="lightbox-close" aria-label="Zavrieť">&times;</button>
+    <figure>
+        <img id="lightboxImg" src="public/img/s26-ultra-predok.jpg" alt="">
+        <figcaption id="lightboxCaption"></figcaption>
+    </figure>
+</dialog>
+
+<!-- Notifikácie -->
+<div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+<!-- Šablóna 1: Uvítacia obrazovka (welcome) -->
+<script id="template-welcome" type="text/template">
+    <section class="hero">
+        <div class="hero-text">
+            <p class="hero-eyebrow">Dynamický blog · FEI TUKE</p>
+            <h1>Svet <span class="gradient-text">smartfónov</span></h1>
+            <p class="hero-lead">
+                Praktický výber smartfónov podľa pomeru ceny a výkonu, reálnej výdrže batérie
+                a moderných ohybných displejov. Čítajte, píšte a komentujte.
+            </p>
+            <div class="hero-actions">
+                <a href="#articles" class="btn btn-primary">Čítať články</a>
+                <a href="#artInsert" class="btn btn-ghost">Napísať článok</a>
+            </div>
+            <ul class="hero-chips" aria-label="Použité technológie">
+                <li>AJAX · REST</li>
+                <li>Hash router</li>
+                <li>Google prihlásenie</li>
+            </ul>
+        </div>
+        <button type="button" class="hero-media" data-full="public/img/s26-ultra-predok.jpg"
+                data-caption="Galaxy S26 Ultra na výstavnom stojane">
+            <img src="public/img/s26-ultra-predok.jpg" alt="Galaxy S26 Ultra na výstavnom stojane" width="720" height="960">
+        </button>
+    </section>
+
+    <section class="feature-grid" aria-label="Čo tu nájdete">
+        <a href="#articles" class="feature-card">
+            <span class="feature-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>
+            </span>
+            <h2>Články</h2>
+            <p>Stránkovaný zoznam článkov aj s obsahom, po kliknutí celý článok s komentármi.</p>
+        </a>
+        <a href="#artInsert" class="feature-card">
+            <span class="feature-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>
+            </span>
+            <h2>Píšte</h2>
+            <p>Pridajte vlastný článok s obrázkom, upravte ho alebo vymažte.</p>
+        </a>
+        <a href="#opinions" class="feature-card">
+            <span class="feature-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>
+            </span>
+            <h2>Názory</h2>
+            <p>Prečítajte si, čo o blogu napísali návštevníci, a pridajte vlastný názor.</p>
+        </a>
+    </section>
+
+    <section class="post-card gallery-section">
+        <header class="post-header">
+            <h2 class="section-title">Galéria</h2>
+            <p class="pagination-info">Kliknutím fotku zväčšíte.</p>
+        </header>
+        <div class="gallery">
+            <button type="button" class="gallery-item" data-full="public/img/s26-ultra-v-ruke.jpg" data-caption="Galaxy S26 Ultra v ruke">
+                <img src="public/img/s26-ultra-v-ruke.jpg" alt="Galaxy S26 Ultra v ruke" width="720" height="960" loading="lazy">
+                <span class="gallery-caption" aria-hidden="true">S26 Ultra v ruke</span>
+            </button>
+            <button type="button" class="gallery-item" data-full="public/img/s26-ultra-zadok.jpg" data-caption="Galaxy S26 Ultra, zadná strana s fotoaparátmi">
+                <img src="public/img/s26-ultra-zadok.jpg" alt="Zadná strana Galaxy S26 Ultra s fotoaparátmi" width="720" height="960" loading="lazy">
+                <span class="gallery-caption" aria-hidden="true">Fotoaparáty</span>
+            </button>
+            <button type="button" class="gallery-item" data-full="public/img/s26-ultra-a-buds4-pro.jpg" data-caption="Galaxy S26 Ultra a slúchadlá Galaxy Buds4 Pro">
+                <img src="public/img/s26-ultra-a-buds4-pro.jpg" alt="Galaxy S26 Ultra a slúchadlá Galaxy Buds4 Pro" width="900" height="728" loading="lazy">
+                <span class="gallery-caption" aria-hidden="true">S26 Ultra + Buds4 Pro</span>
+            </button>
+            <button type="button" class="gallery-item" data-full="public/img/z-fold7.jpg" data-caption="Ohybný Galaxy Z Fold 7, rozložený displej">
+                <img src="public/img/z-fold7.jpg" alt="Rozložený ohybný Galaxy Z Fold 7" width="720" height="1094" loading="lazy">
+                <span class="gallery-caption" aria-hidden="true">Z Fold 7</span>
+            </button>
+            <button type="button" class="gallery-item gallery-wide" data-full="public/img/z-fold8-rad.jpg" data-caption="Galaxy Z Fold 8 Ultra, Z Fold 8 a Z Flip 8">
+                <img src="public/img/z-fold8-rad.jpg" alt="Ohybné smartfóny Galaxy Z Fold 8 Ultra, Z Fold 8 a Z Flip 8 vedľa seba" width="960" height="284" loading="lazy">
+                <span class="gallery-caption" aria-hidden="true">Ohybné displeje: Z Fold 8 Ultra, Z Fold 8, Z Flip 8</span>
+            </button>
+        </div>
+
+        <details class="credits">
+            <summary>Zdroje fotografií (Wikimedia Commons)</summary>
+            <ul>
+                <li>Galaxy S26 Ultra (stojan, v ruke, zadná strana): autor Kyu3a,
+                    <a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="license noopener" target="_blank">CC BY-SA 4.0</a>,
+                    <a href="https://commons.wikimedia.org/wiki/File:Galaxy_S26_Ultra_-_4.jpg" target="_blank" rel="noopener">zdroj 1</a>,
+                    <a href="https://commons.wikimedia.org/wiki/File:Galaxy_S26_Ultra_-_1.jpg" target="_blank" rel="noopener">zdroj 2</a>,
+                    <a href="https://commons.wikimedia.org/wiki/File:Galaxy_S26_Ultra_-_2.jpg" target="_blank" rel="noopener">zdroj 3</a></li>
+                <li>Galaxy S26 Ultra a Buds4 Pro, Z Fold 8 Ultra / Z Fold 8 / Z Flip 8: autor Dinkun Chen,
+                    <a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="license noopener" target="_blank">CC BY-SA 4.0</a>,
+                    <a href="https://commons.wikimedia.org/wiki/File:SAMSUNG_Galaxy_S26_Ultra_%26_SAMSUNG_Galaxy_Buds4_Pro.jpg" target="_blank" rel="noopener">zdroj 1</a>,
+                    <a href="https://commons.wikimedia.org/wiki/File:SAMSUNG_Galaxy_Z_Fold_8_Ultra,_SAMSUNG_Galaxy_Z_Fold_8_%26_SAMSUNG_Galaxy_Z_Flip_8.jpg" target="_blank" rel="noopener">zdroj 2</a></li>
+                <li>Galaxy Z Fold 7: autor Ivebeenhacked,
+                    <a href="https://creativecommons.org/licenses/by-sa/4.0/" rel="license noopener" target="_blank">CC BY-SA 4.0</a>,
+                    <a href="https://commons.wikimedia.org/wiki/File:Samsung_Galaxy_Z_Fold_7_(cropped).jpg" target="_blank" rel="noopener">zdroj</a></li>
+                <li>Fotografie boli zmenšené. Ide o ilustračné fotografie, nie o fotky autora blogu.</li>
+            </ul>
+        </details>
+    </section>
+</script>
+
+<!-- Šablóna 2: Stránkovaný zoznam článkov zo servera (articles) -->
+<script id="template-articles" type="text/template">
+    <article class="post-card">
+        <header class="post-header">
+            <h1>Články zo servera</h1>
+            <p class="pagination-info">Strana {{currentPage}} z {{totalPages}} (celkom {{totalCount}} článkov)</p>
+        </header>
+
+        <div class="articles-list">
+            {{#articles}}
+            <section class="article-summary">
+                {{#imageLink}}
+                <a href="{{detailLink}}" class="article-thumb" tabindex="-1" aria-hidden="true">
+                    <img src="{{imageLink}}" alt="" loading="lazy">
+                </a>
+                {{/imageLink}}
+                <h2><a href="{{detailLink}}">{{title}}</a></h2>
+                <p class="article-author">Autor: <strong>{{author}}</strong></p>
+                {{#content}}
+                <div class="article-preview">{{{content}}}</div>
+                {{/content}}
+                {{#contentError}}
+                <p class="error-box">{{contentError}}</p>
+                {{/contentError}}
+                <a href="{{detailLink}}" class="read-more">Čítať celý článok &raquo;</a>
+            </section>
+            {{/articles}}
+            {{^articles}}
+            <p class="opinion-empty">Zatiaľ tu nie sú žiadne články. <a href="{{insertLink}}">Pridajte prvý článok!</a></p>
+            {{/articles}}
+        </div>
+
+        <nav class="pagination-nav" aria-label="Stránkovanie článkov">
+            {{#prevLink}}
+            <a href="{{prevLink}}" class="btn btn-nav btn-prev">&laquo; Previous</a>
+            {{/prevLink}}
+            {{#nextLink}}
+            <a href="{{nextLink}}" class="btn btn-nav btn-next">Next &raquo;</a>
+            {{/nextLink}}
+        </nav>
+
+        <footer class="post-footer">
+            <a href="{{insertLink}}">Pridať nový článok</a> | <a href="#menuTitle">Späť na menu</a>
+        </footer>
+    </article>
+</script>
+
+<!-- Šablóna 3: Chybové hlásenie pri komunikácii so serverom -->
+<script id="template-articles-error" type="text/template">
+    <article class="post-card">
+        <header class="post-header">
+            <h1>Nepodarilo sa načítať články</h1>
+        </header>
+        <p class="error-box">{{errMessage}}</p>
+        <footer class="post-footer">
+            <a href="#welcome">Späť na úvodnú stránku</a>
+        </footer>
+    </article>
+</script>
+
+<!-- Šablóna 4: Názory návštevníkov (opinions) -->
+<script id="template-opinions" type="text/template">
+    <article class="post-card">
+        <header class="post-header">
+            <h1>Názory návštevníkov</h1>
+        </header>
+
+        <div id="opinionsContainer">
+            {{#.}}
+            <section class="opinion-item">
+                <h3>{{name}} <span class="opinion-date">({{createdDate}})</span></h3>
+                <p class="opinion-meta">
+                    <strong>E-mail:</strong> {{email}} |
+                    <strong>Preferovaný typ:</strong> {{phonePreference}}
+                    {{#keywords}} | <strong>Kľúčové slová:</strong> {{keywords}}{{/keywords}}
+                </p>
+                <p class="opinion-text">{{comment}}</p>
+                {{#imageUrl}}
+                <div class="opinion-image">
+                    <img src="{{imageUrl}}" alt="Obrázok od {{name}}">
+                </div>
+                {{/imageUrl}}
+                <p class="opinion-return"><em>{{willReturnMessage}}</em></p>
+            </section>
+            {{/.}}
+            {{^.}}
+            <p class="opinion-empty">Zatiaľ neboli pridané žiadne názory. <a href="#addOpinion">Pridajte prvý názor!</a></p>
+            {{/.}}
+        </div>
+
+        <footer class="post-footer">
+            <a href="#addOpinion">Pridať nový názor</a> | <a href="#menuTitle">Späť na menu</a>
+        </footer>
+    </article>
+</script>
+
+<!-- Šablóna 5: Formulár na pridanie názoru (addOpinion) -->
+<script id="template-addOpinion" type="text/template">
+    <article class="post-card">
+        <header class="post-header">
+            <h1>Vyjadrite svoj názor na stránku</h1>
+        </header>
+
+        <form id="opnFrm" class="opinion-form">
+            <div class="form-group">
+                <label for="nameElm">Vaše meno (povinné):</label>
+                <input type="text" id="nameElm" name="visitorName" placeholder="Napr. Ján Novák" required data-signed-user="name">
+            </div>
+
+            <div class="form-group">
+                <label for="emailElm">Váš e-mail (povinné):</label>
+                <input type="email" id="emailElm" name="visitorEmail" placeholder="jan.novak@example.com" required data-signed-user="email">
+            </div>
+
+            <div class="form-group">
+                <label for="imgUrlElm">URL obrázka k príspevku (nepovinné):</label>
+                <input type="url" id="imgUrlElm" name="imageUrl" placeholder="https://example.com/obrazok.jpg">
+            </div>
+
+            <div class="form-group">
+                <label for="keywordsElm">Kľúčové slová hodiace sa k blogu (nepovinné):</label>
+                <input type="text" id="keywordsElm" name="keywords" list="smartphoneKeywords" placeholder="Vyberte alebo napíšte kľúčové slovo">
+                <datalist id="smartphoneKeywords">
+                    <option value="Galaxy S26 Ultra"></option>
+                    <option value="Výdrž batérie"></option>
+                    <option value="Ohybné displeje"></option>
+                    <option value="Rýchle nabíjanie"></option>
+                    <option value="Pomer ceny a výkonu"></option>
+                </datalist>
+            </div>
+
+            <fieldset class="form-fieldset">
+                <legend>Aký typ smartfónu preferujete?</legend>
+                <div class="choice-item">
+                    <input type="radio" id="prefFlagship" name="phonePreference" value="Vlajková loď" checked>
+                    <label for="prefFlagship">Vlajková loď (maximálny výkon a fotoaparát)</label>
+                </div>
+                <div class="choice-item">
+                    <input type="radio" id="prefMidrange" name="phonePreference" value="Stredná trieda">
+                    <label for="prefMidrange">Stredná trieda (najlepší pomer ceny a hodnoty)</label>
+                </div>
+                <div class="choice-item">
+                    <input type="radio" id="prefFoldable" name="phonePreference" value="Ohybný smartfón">
+                    <label for="prefFoldable">Ohybný smartfón (skladací displej)</label>
+                </div>
+            </fieldset>
+
+            <div class="form-group">
+                <div class="choice-item">
+                    <input type="checkbox" id="willReturnElm" name="willReturn">
+                    <label for="willReturnElm">Na túto stránku sa v budúcnosti určite vrátim.</label>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="opnElm">Váš názor na blog (povinné):</label>
+                <textarea id="opnElm" name="opinionText" rows="5" cols="40" placeholder="Napíšte nám svoj názor alebo pripomienky..." required></textarea>
+            </div>
+
+            <div class="form-buttons">
+                <button type="submit" class="btn btn-submit">Odoslať názor</button>
+                <button type="reset" class="btn btn-reset">Vymazať formulár</button>
+            </div>
+        </form>
+
+        <footer class="post-footer">
+            <a href="#menuTitle">Späť na menu</a>
+        </footer>
+    </article>
+</script>
+
+<!-- Šablóna 6: Detail článku s tlačidlami a komentármi (article) -->
+<script id="template-article" type="text/template">
+    <article class="post-card" id="articleDetail" data-article-id="{{id}}">
+        <header class="post-header">
+            <h1>{{title}}</h1>
+            <p class="article-meta">Autor: <strong>{{author}}</strong>{{#dateText}} | {{dateText}}{{/dateText}}</p>
+        </header>
+
+        {{#imageLink}}
+        <figure class="article-figure">
+            <img src="{{imageLink}}" alt="Obrázok k článku {{title}}">
+        </figure>
+        {{/imageLink}}
+
+        <div class="article-content">{{{content}}}</div>
+
+        {{#tagsText}}
+        <p class="article-tags"><strong>Kľúčové slová:</strong> {{tagsText}}</p>
+        {{/tagsText}}
+
+        <nav class="article-actions" aria-label="Akcie s článkom">
+            <a href="{{backLink}}" class="btn btn-nav">&laquo; Back</a>
+            <a href="{{editLink}}" class="btn btn-nav">Edit</a>
+            <a href="{{deleteLink}}" class="btn btn-danger">Delete</a>
+        </nav>
+
+        <section class="comments-section" aria-label="Komentáre">
+            <div id="comments"></div>
+
+            <button type="button" id="btShowCommentForm" class="btn btn-submit">Add Comment</button>
+
+            <form id="commentForm" class="opinion-form comment-form hiddenElm">
+                <h3>Nový komentár</h3>
+                <div class="form-group">
+                    <label for="commentAuthor">Autor:</label>
+                    <input type="text" id="commentAuthor" name="commentAuthor" maxlength="100"
+                           placeholder="Napr. Ján Novák" data-signed-user="name">
+                </div>
+                <div class="form-group">
+                    <label for="commentText">Komentár (povinné):</label>
+                    <textarea id="commentText" name="commentText" rows="4" required
+                              placeholder="Napíšte svoj komentár..."></textarea>
+                </div>
+                <div class="form-buttons">
+                    <button type="submit" class="btn btn-submit">Odoslať komentár</button>
+                    <button type="button" id="btCancelComment" class="btn btn-reset">Zrušiť</button>
+                </div>
+            </form>
+        </section>
+
+        <footer class="post-footer">
+            <a href="#menuTitle">Späť na menu</a>
+        </footer>
+    </article>
+</script>
+
+<!-- Šablóna 7: Jedna stránka komentárov k článku -->
+<script id="template-comments" type="text/template">
+    <h2>Komentáre ({{totalCount}})</h2>
+    {{#comments}}
+    <article class="comment-item">
+        <p class="comment-meta"><strong>{{author}}</strong>{{#dateText}} <span class="opinion-date">({{dateText}})</span>{{/dateText}}</p>
+        <p class="comment-text">{{text}}</p>
+    </article>
+    {{/comments}}
+    {{^comments}}
+    <p class="opinion-empty">Zatiaľ žiadne komentáre. Buďte prvý!</p>
+    {{/comments}}
+    {{#hasPagination}}
+    <nav class="pagination-nav" aria-label="Stránkovanie komentárov">
+        {{#prevLink}}
+        <a href="{{prevLink}}" class="btn btn-nav btn-prev">&laquo; Previous</a>
+        {{/prevLink}}
+        <span class="pagination-info">Strana {{currentPage}} z {{totalPages}}</span>
+        {{#nextLink}}
+        <a href="{{nextLink}}" class="btn btn-nav btn-next">Next &raquo;</a>
+        {{/nextLink}}
+    </nav>
+    {{/hasPagination}}
+</script>
+
+<!-- Šablóna 8: Formulár na pridanie a editáciu článku (artInsert, artEdit) -->
+<script id="template-article-form" type="text/template">
+    <article class="post-card">
+        <header class="post-header">
+            <h1>{{formTitle}}</h1>
+        </header>
+
+        <form id="articleForm" class="opinion-form">
+            <div class="form-group">
+                <label for="author">Autor:</label>
+                <input type="text" name="author" id="author" value="{{author}}" maxlength="100"
+                       title="Autor článku, max. 100 znakov." placeholder="Napr. Ján Novák" data-signed-user="name">
+            </div>
+
+            <div class="form-group">
+                <label for="title">Názov (povinné):</label>
+                <input type="text" name="title" id="title" value="{{title}}" maxlength="100"
+                       pattern="\S[\S\s]*" required placeholder="Napr. Ako vybrať smartfón"
+                       title="Názov článku, povinný, max. 100 znakov. Nesmie začínať medzerou.">
+            </div>
+
+            <div class="form-group">
+                <label for="imageLink">Obrázok (URL):</label>
+                <input type="url" name="imageLink" id="imageLink" value="{{imageLink}}" maxlength="100"
+                       title="URL obrázka, max. 100 znakov." placeholder="https://...">
+                <div>
+                    <button type="button" id="btShowFileUpload" class="btn btn-reset">Nahrať obrázok</button>
+                </div>
+                <fieldset class="form-fieldset hiddenElm" id="fsetFileUpload">
+                    <legend>Nahratie obrázka na server</legend>
+                    <input type="file" id="flElm" name="file" accept="image/jpeg, image/png">
+                    <div class="form-buttons">
+                        <button type="button" id="btFileUpload" class="btn btn-submit">Odoslať obrázok</button>
+                        <button type="button" id="btCancelFileUpload" class="btn btn-reset">Zrušiť</button>
+                    </div>
+                </fieldset>
+            </div>
+
+            <div class="form-group">
+                <label for="content">Obsah článku (povinné, môže obsahovať HTML):</label>
+                <textarea name="content" id="content" rows="14" required spellcheck="true" lang="sk"
+                          title="Obsah článku, povinný, obyčajný text alebo HTML.">{{content}}</textarea>
+            </div>
+
+            <div class="form-group">
+                <label for="tags">Kľúčové slová (oddelené čiarkou):</label>
+                <input type="text" name="tags" id="tags" value="{{tags}}"
+                       title="Zoznam kľúčových slov oddelených čiarkou." placeholder="Napr. batéria, fotoaparát">
+            </div>
+
+            <div class="form-buttons">
+                <button type="submit" class="btn btn-submit">{{submitBtTitle}}</button>
+                <button type="reset" class="btn btn-reset">Obnoviť formulár</button>
+            </div>
+        </form>
+
+        <footer class="post-footer">
+            <a href="{{backLink}}">&laquo; Back</a> | <a href="#menuTitle">Späť na menu</a>
+        </footer>
+    </article>
+</script>
+
+<script type="module" src="js/routerInit.js"></script>
+</body>
+</html>

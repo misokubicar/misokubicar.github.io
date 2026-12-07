@@ -1,0 +1,1291 @@
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+html {
+    font-size: 16px;
+    scroll-behavior: smooth;
+}
+
+body {
+    margin: 0;
+    padding: 0;
+    font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+    line-height: 1.6;
+    color: #1e293b;
+    background-color: #f1f5f9;
+}
+
+/* Hlavička a navigácia */
+.site-header {
+    background-color: #0f172a;
+    color: #f8fafc;
+    border-bottom: 0.2rem solid #0284c7;
+}
+
+.header-inner {
+    max-width: 72rem;
+    margin: 0 auto;
+    padding: 1rem 1.25rem;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+}
+
+.site-brand {
+    margin: 0;
+    font-size: 1.45rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: #f8fafc;
+    background-color: transparent;
+}
+
+.site-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.nav-link {
+    display: inline-block;
+    padding: 0.5rem 0.95rem;
+    border-radius: 0.4rem;
+    color: #e2e8f0;
+    background-color: transparent;
+    text-decoration: none;
+    font-weight: 500;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.nav-link:hover {
+    background-color: #1e293b;
+    color: #ffffff;
+}
+
+.nav-link.active {
+    background-color: #0284c7;
+    color: #ffffff;
+}
+
+/* Rozloženie stránky */
+.page-layout {
+    max-width: 72rem;
+    margin: 1.5rem auto;
+    padding: 0 1.25rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 18.5rem;
+    gap: 1.5rem;
+    align-items: start;
+}
+
+.main-content {
+    min-width: 0;
+}
+
+/* Karty obsahu */
+.post-card {
+    background-color: #ffffff;
+    color: #1e293b;
+    border: 0.0625rem solid #cbd5e1;
+    border-radius: 0.65rem;
+    padding: 1.5rem 1.75rem;
+    box-shadow: 0 0.25rem 0.75rem rgba(15, 23, 42, 0.06);
+}
+
+.post-header {
+    border-bottom: 0.125rem solid #e2e8f0;
+    padding-bottom: 0.75rem;
+    margin-bottom: 1.15rem;
+}
+
+.post-header h1 {
+    margin: 0;
+    font-size: 1.85rem;
+    line-height: 1.25;
+    color: #0f172a;
+    background-color: transparent;
+}
+
+.post-section {
+    margin-top: 1.5rem;
+    padding-top: 1rem;
+    border-top: 0.0625rem solid #e2e8f0;
+}
+
+h2 {
+    margin-top: 0;
+    margin-bottom: 0.65rem;
+    padding-left: 0.65rem;
+    border-left: 0.25rem solid #0284c7;
+    font-size: 1.3rem;
+    color: #0f172a;
+    background-color: transparent;
+}
+
+a {
+    color: #0369a1;
+    background-color: transparent;
+}
+
+a:hover {
+    color: #075985;
+}
+
+.logo {
+    display: block;
+    width: 6.25rem;
+    height: auto;
+    margin: 1rem 0;
+}
+
+/* Bočný panel */
+.sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.sidebar-box {
+    background-color: #ffffff;
+    color: #1e293b;
+    border: 0.0625rem solid #cbd5e1;
+    border-radius: 0.65rem;
+    padding: 1.15rem 1.25rem;
+    box-shadow: 0 0.25rem 0.75rem rgba(15, 23, 42, 0.05);
+}
+
+.sidebar-box h2 {
+    font-size: 1.1rem;
+    margin-bottom: 0.6rem;
+}
+
+.sidebar-box ul {
+    margin: 0;
+    padding-left: 1.2rem;
+}
+
+.sidebar-box li {
+    margin-bottom: 0.35rem;
+}
+
+/* Formulár názorov */
+.opinion-form {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.form-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.form-group label {
+    font-weight: 600;
+    color: #0f172a;
+    background-color: transparent;
+}
+
+.form-group input[type="text"],
+.form-group input[type="email"],
+.form-group input[type="url"],
+.form-group textarea {
+    width: 100%;
+    padding: 0.6rem 0.75rem;
+    font-family: inherit;
+    font-size: 0.95rem;
+    color: #0f172a;
+    background-color: #f8fafc;
+    border: 0.0625rem solid #94a3b8;
+    border-radius: 0.4rem;
+}
+
+.form-group input:focus,
+.form-group textarea:focus {
+    outline: 0.125rem solid #0284c7;
+    background-color: #ffffff;
+    border-color: #0284c7;
+}
+
+.form-fieldset {
+    border: 0.0625rem solid #cbd5e1;
+    border-radius: 0.45rem;
+    padding: 0.85rem 1rem;
+    margin: 0;
+    background-color: #f8fafc;
+    color: #1e293b;
+}
+
+.form-fieldset legend {
+    font-weight: 600;
+    padding: 0 0.35rem;
+    color: #0f172a;
+    background-color: transparent;
+}
+
+.choice-item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0.35rem 0;
+}
+
+.choice-item label {
+    font-weight: 400;
+    cursor: pointer;
+}
+
+.form-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 0.35rem;
+}
+
+.btn {
+    padding: 0.6rem 1.2rem;
+    border: none;
+    border-radius: 0.4rem;
+    font-family: inherit;
+    font-size: 0.95rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.2s ease, transform 0.15s ease;
+}
+
+.btn-submit {
+    background-color: #0284c7;
+    color: #ffffff;
+}
+
+.btn-submit:hover {
+    background-color: #0369a1;
+}
+
+.btn-reset {
+    background-color: #e2e8f0;
+    color: #0f172a;
+}
+
+.btn-reset:hover {
+    background-color: #cbd5e1;
+}
+
+/* Zoznam názorov návštevníkov */
+.opinion-item {
+    background-color: #f8fafc;
+    color: #1e293b;
+    border: 0.0625rem solid #cbd5e1;
+    border-left: 0.25rem solid #0284c7;
+    border-radius: 0.45rem;
+    padding: 1rem 1.15rem;
+    margin-bottom: 1rem;
+}
+
+.opinion-item h3 {
+    margin: 0 0 0.4rem 0;
+    font-size: 1.1rem;
+    color: #0f172a;
+    background-color: transparent;
+}
+
+.opinion-date {
+    font-size: 0.85rem;
+    font-weight: 400;
+    color: #475569;
+    background-color: transparent;
+}
+
+.opinion-meta {
+    font-size: 0.9rem;
+    color: #334155;
+    background-color: transparent;
+    margin: 0 0 0.5rem 0;
+}
+
+.opinion-text {
+    margin: 0.5rem 0;
+}
+
+.opinion-image img {
+    max-width: 100%;
+    max-height: 18rem;
+    border-radius: 0.35rem;
+    margin: 0.5rem 0;
+    border: 0.0625rem solid #cbd5e1;
+}
+
+.opinion-return {
+    margin: 0.5rem 0 0 0;
+    font-size: 0.9rem;
+    color: #0369a1;
+    background-color: transparent;
+}
+
+.opinion-empty {
+    color: #475569;
+    background-color: transparent;
+    font-style: italic;
+}
+
+/* Zoznam článkov zo servera a stránkovanie (Úloha 5) */
+.pagination-info {
+    font-size: 0.9rem;
+    color: #475569;
+    background-color: transparent;
+    margin: 0.35rem 0 0 0;
+}
+
+.articles-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+    margin-top: 1rem;
+}
+
+.article-summary {
+    background-color: #f8fafc;
+    color: #1e293b;
+    border: 0.0625rem solid #cbd5e1;
+    border-left: 0.25rem solid #0284c7;
+    border-radius: 0.45rem;
+    padding: 0.85rem 1.1rem;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.article-summary:hover {
+    transform: translateX(0.2rem);
+    box-shadow: 0 0.2rem 0.5rem rgba(15, 23, 42, 0.06);
+}
+
+.article-summary h2 {
+    margin: 0 0 0.3rem 0;
+    padding-left: 0;
+    border-left: none;
+    font-size: 1.12rem;
+}
+
+.article-author {
+    font-size: 0.9rem;
+    color: #475569;
+    background-color: transparent;
+    margin: 0;
+}
+
+.pagination-nav {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    margin-top: 1.5rem;
+    padding-top: 1rem;
+    border-top: 0.0625rem solid #e2e8f0;
+}
+
+.btn-nav {
+    display: inline-block;
+    background-color: #0284c7;
+    color: #ffffff;
+    text-decoration: none;
+}
+
+.btn-nav:hover {
+    background-color: #0369a1;
+    color: #ffffff;
+}
+
+.btn-next {
+    margin-left: auto;
+}
+
+.loading-msg {
+    color: #475569;
+    background-color: transparent;
+    font-style: italic;
+    margin: 0;
+}
+
+.error-box {
+    background-color: #fef2f2;
+    color: #b91c1c;
+    border: 0.0625rem solid #fecaca;
+    border-left: 0.25rem solid #dc2626;
+    border-radius: 0.375rem;
+    padding: 0.85rem 1rem;
+}
+
+/* Pätička článkov a stránky */
+.post-footer {
+    margin-top: 1.25rem;
+    padding-top: 0.85rem;
+    border-top: 0.0625rem solid #e2e8f0;
+    font-size: 0.92rem;
+}
+
+.site-footer {
+    margin-top: 2rem;
+    padding: 1.15rem 1rem;
+    text-align: center;
+    background-color: #0f172a;
+    color: #cbd5e1;
+    font-size: 0.9rem;
+}
+
+.site-footer a {
+    color: #7dd3fc;
+    background-color: transparent;
+}
+
+/* Skrytie elementov (formuláre, prihlásenie) */
+.hiddenElm {
+    display: none !important;
+}
+
+/* Google prihlásenie v hlavičke (Úloha 7) */
+.user-box {
+    display: flex;
+    align-items: center;
+    min-height: 2.5rem;
+}
+
+.signed-in {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    font-size: 0.9rem;
+    color: #e2e8f0;
+    background-color: transparent;
+}
+
+.user-avatar {
+    width: 2rem;
+    height: 2rem;
+    border-radius: 50%;
+    border: 0.125rem solid #0284c7;
+}
+
+.btn-small {
+    padding: 0.35rem 0.8rem;
+    font-size: 0.85rem;
+    background-color: #e2e8f0;
+    color: #0f172a;
+}
+
+.btn-small:hover {
+    background-color: #cbd5e1;
+}
+
+/* Zoznam článkov: odkaz na detail a ukážka obsahu (Úloha 6) */
+.article-summary h2 a {
+    color: #0f172a;
+    text-decoration: none;
+}
+
+.article-summary h2 a:hover {
+    color: #0284c7;
+    text-decoration: underline;
+}
+
+.article-preview {
+    position: relative;
+    max-height: 9rem;
+    overflow: hidden;
+    margin: 0.5rem 0;
+    font-size: 0.95rem;
+}
+
+.article-preview::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2.5rem;
+    background: linear-gradient(rgba(248, 250, 252, 0), #f8fafc);
+}
+
+.article-preview img,
+.article-content img {
+    max-width: 100%;
+    height: auto;
+}
+
+.read-more {
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+/* Detail článku */
+.article-meta {
+    margin: 0.35rem 0 0 0;
+    font-size: 0.9rem;
+    color: #475569;
+    background-color: transparent;
+}
+
+.article-figure {
+    margin: 0 0 1rem 0;
+}
+
+.article-figure img {
+    max-width: 100%;
+    max-height: 24rem;
+    border-radius: 0.45rem;
+    border: 0.0625rem solid #cbd5e1;
+}
+
+.article-content {
+    overflow-wrap: anywhere;
+}
+
+.article-tags {
+    font-size: 0.9rem;
+    color: #334155;
+    background-color: transparent;
+}
+
+.article-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 1.25rem;
+    padding-top: 1rem;
+    border-top: 0.0625rem solid #e2e8f0;
+}
+
+.btn-danger {
+    display: inline-block;
+    background-color: #dc2626;
+    color: #ffffff;
+    text-decoration: none;
+}
+
+.btn-danger:hover {
+    background-color: #b91c1c;
+    color: #ffffff;
+}
+
+.btn:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+/* Komentáre pod článkom */
+.comments-section {
+    margin-top: 1.5rem;
+    padding-top: 1rem;
+    border-top: 0.125rem solid #e2e8f0;
+}
+
+.comment-item {
+    background-color: #f8fafc;
+    color: #1e293b;
+    border: 0.0625rem solid #cbd5e1;
+    border-left: 0.25rem solid #94a3b8;
+    border-radius: 0.45rem;
+    padding: 0.7rem 1rem;
+    margin-bottom: 0.75rem;
+}
+
+.comment-meta {
+    margin: 0 0 0.3rem 0;
+    font-size: 0.9rem;
+}
+
+.comment-text {
+    margin: 0;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+.comments-section .pagination-nav {
+    margin: 0.5rem 0 1rem 0;
+}
+
+#btShowCommentForm {
+    margin-top: 0.5rem;
+}
+
+.comment-form {
+    margin-top: 1rem;
+    padding: 1rem 1.15rem;
+    border: 0.0625rem solid #cbd5e1;
+    border-radius: 0.45rem;
+    background-color: #f8fafc;
+    color: #1e293b;
+}
+
+.comment-form h3 {
+    margin: 0;
+}
+
+/* ===== Moderný vzhľad: farby, hlavička, úvod, galéria, notifikácie ===== */
+:root {
+    --accent: #0284c7;
+    --accent-2: #6366f1;
+    --grad: linear-gradient(135deg, #0369a1, #4f46e5);
+    --radius: 0.9rem;
+    --shadow-lg: 0 1rem 2.5rem rgba(15, 23, 42, 0.12);
+}
+
+body {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    background:
+        radial-gradient(60rem 30rem at 105% -10%, rgba(99, 102, 241, 0.10), transparent 60%),
+        radial-gradient(50rem 30rem at -10% 0%, rgba(14, 165, 233, 0.10), transparent 60%),
+        #f1f5f9;
+}
+
+.site-header {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background-color: rgba(15, 23, 42, 0.88);
+    -webkit-backdrop-filter: blur(12px) saturate(140%);
+    backdrop-filter: blur(12px) saturate(140%);
+}
+
+.site-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    text-decoration: none;
+}
+
+.brand-logo {
+    width: 1.75rem;
+    height: 1.75rem;
+}
+
+.gradient-text {
+    background: linear-gradient(90deg, #38bdf8, #a5b4fc);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+}
+
+.nav-link.active {
+    background: var(--grad);
+}
+
+.post-card {
+    border-radius: var(--radius);
+    border-color: #e2e8f0;
+}
+
+/* Úvodná sekcia (hero) */
+.hero {
+    position: relative;
+    overflow: hidden;
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    gap: 1.5rem;
+    align-items: center;
+    padding: 2.25rem 2rem;
+    border-radius: var(--radius);
+    background-color: #0f172a;
+    color: #f8fafc;
+    box-shadow: var(--shadow-lg);
+}
+
+.hero::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+        radial-gradient(22rem 16rem at 85% 30%, rgba(99, 102, 241, 0.45), transparent 70%),
+        radial-gradient(20rem 14rem at 10% 110%, rgba(14, 165, 233, 0.35), transparent 70%);
+    pointer-events: none;
+}
+
+.hero > * {
+    position: relative;
+}
+
+.hero-eyebrow {
+    margin: 0;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #7dd3fc;
+    background-color: transparent;
+}
+
+.hero h1 {
+    margin: 0.35rem 0 0.8rem 0;
+    font-size: clamp(2.2rem, 5vw, 3.4rem);
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+    color: #ffffff;
+    background-color: transparent;
+}
+
+.hero-lead {
+    max-width: 32rem;
+    margin: 0;
+    font-size: 1.05rem;
+    color: #cbd5e1;
+    background-color: transparent;
+}
+
+.hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin: 1.4rem 0 1.1rem 0;
+}
+
+.btn-primary,
+.btn-ghost {
+    display: inline-block;
+    text-decoration: none;
+}
+
+.btn-primary {
+    background: var(--grad);
+    color: #ffffff;
+    box-shadow: 0 0.5rem 1.2rem rgba(99, 102, 241, 0.35);
+}
+
+.btn-primary:hover {
+    color: #ffffff;
+    transform: translateY(-0.125rem);
+}
+
+.btn-ghost {
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 0.0625rem solid rgba(255, 255, 255, 0.35);
+}
+
+.btn-ghost:hover {
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+.hero-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.hero-chips li {
+    padding: 0.2rem 0.7rem;
+    font-size: 0.8rem;
+    border-radius: 62rem;
+    color: #e2e8f0;
+    background-color: rgba(255, 255, 255, 0.08);
+    border: 0.0625rem solid rgba(255, 255, 255, 0.15);
+}
+
+.hero-media,
+.gallery-item,
+.sidebar-photo {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    cursor: zoom-in;
+}
+
+.hero-media {
+    justify-self: center;
+}
+
+.hero-media img {
+    display: block;
+    width: 100%;
+    max-width: 15rem;
+    height: auto;
+    aspect-ratio: 3 / 4;
+    object-fit: cover;
+    border-radius: 1.4rem;
+    box-shadow: 0 1.5rem 3rem rgba(0, 0, 0, 0.45), 0 0 0 0.0625rem rgba(255, 255, 255, 0.12);
+    transform: rotate(3deg);
+    transition: transform 0.4s ease;
+    animation: float 6s ease-in-out infinite;
+}
+
+.hero-media:hover img,
+.hero-media:focus-visible img {
+    transform: rotate(0deg) scale(1.03);
+}
+
+/* Karty "Čo tu nájdete" */
+.feature-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+    margin: 1.25rem 0;
+}
+
+.feature-card {
+    display: block;
+    padding: 1.1rem 1.15rem;
+    border-radius: var(--radius);
+    border: 0.0625rem solid #e2e8f0;
+    background-color: #ffffff;
+    color: #1e293b;
+    text-decoration: none;
+    transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+}
+
+.feature-card:hover,
+.feature-card:focus-visible {
+    color: #1e293b;
+    transform: translateY(-0.25rem);
+    border-color: #93c5fd;
+    box-shadow: var(--shadow-lg);
+}
+
+.feature-card h2 {
+    margin: 0.65rem 0 0.3rem 0;
+    padding-left: 0;
+    border-left: none;
+    font-size: 1.1rem;
+}
+
+.feature-card p {
+    margin: 0;
+    font-size: 0.92rem;
+    color: #475569;
+    background-color: transparent;
+}
+
+.feature-icon {
+    display: grid;
+    place-items: center;
+    width: 2.4rem;
+    height: 2.4rem;
+    border-radius: 0.7rem;
+    background: var(--grad);
+}
+
+.feature-icon svg {
+    width: 1.3rem;
+    height: 1.3rem;
+    fill: none;
+    stroke: #ffffff;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+/* Galéria */
+.gallery {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.75rem;
+}
+
+.gallery-item {
+    position: relative;
+    overflow: hidden;
+    aspect-ratio: 3 / 4;
+    border-radius: 0.7rem;
+    background-color: #e2e8f0;
+}
+
+.gallery-item img,
+.sidebar-photo img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform 0.5s ease;
+}
+
+.gallery-item:hover img,
+.gallery-item:focus-visible img,
+.sidebar-photo:hover img,
+.sidebar-photo:focus-visible img {
+    transform: scale(1.06);
+}
+
+.gallery-wide {
+    grid-column: 1 / -1;
+    aspect-ratio: 960 / 284;
+}
+
+.gallery-caption {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 1.2rem 0.65rem 0.5rem 0.65rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-align: left;
+    color: #ffffff;
+    background: linear-gradient(rgba(15, 23, 42, 0), rgba(15, 23, 42, 0.92) 70%);
+    text-shadow: 0 0.0625rem 0.2rem rgba(0, 0, 0, 0.6);
+}
+
+.section-title {
+    margin-bottom: 0.2rem;
+}
+
+.credits {
+    margin-top: 1rem;
+    font-size: 0.85rem;
+    color: #475569;
+    background-color: transparent;
+}
+
+.credits summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.credits ul {
+    padding-left: 1.2rem;
+}
+
+.page-layout {
+    flex: 1 0 auto;
+    width: 100%;
+}
+
+.sidebar-photo img {
+    object-position: 60% 30%;
+}
+
+.sidebar-photo {
+    display: block;
+    width: 100%;
+    height: 11rem;
+    overflow: hidden;
+    margin-bottom: 0.75rem;
+    border-radius: 0.6rem;
+}
+
+/* Náhľad obrázka v zozname článkov */
+.article-summary {
+    display: flow-root;
+}
+
+.article-thumb {
+    float: right;
+    width: 7.5rem;
+    height: 5.5rem;
+    margin: 0 0 0.5rem 1rem;
+    overflow: hidden;
+    border-radius: 0.5rem;
+    background-color: #e2e8f0;
+}
+
+.article-thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+/* Načítavanie (skeleton) */
+.skeleton {
+    height: 0.9rem;
+    margin: 0.65rem 0;
+    border-radius: 0.4rem;
+    background: linear-gradient(90deg, #e2e8f0 25%, #f8fafc 37%, #e2e8f0 63%);
+    background-size: 400% 100%;
+    animation: shimmer 1.4s ease infinite;
+}
+
+.skeleton-title {
+    width: 60%;
+    height: 1.8rem;
+    margin-bottom: 1.2rem;
+}
+
+.skeleton-line.short {
+    width: 45%;
+}
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* Notifikácie (toast) */
+.toast-container {
+    position: fixed;
+    right: 1rem;
+    bottom: 1rem;
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-width: min(22rem, calc(100vw - 2rem));
+}
+
+.toast {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 0.75rem 0.6rem 0.75rem 1rem;
+    border-radius: 0.6rem;
+    border-left: 0.3rem solid #22c55e;
+    background-color: #0f172a;
+    color: #f8fafc;
+    font-size: 0.92rem;
+    box-shadow: var(--shadow-lg);
+    animation: toastIn 0.3s ease both;
+    transition: opacity 0.3s ease, transform 0.3s ease;
+}
+
+.toast span {
+    flex: 1;
+}
+
+.toast-close {
+    flex: none;
+    width: 1.6rem;
+    height: 1.6rem;
+    border: 0;
+    border-radius: 50%;
+    font-size: 1.1rem;
+    line-height: 1;
+    color: #e2e8f0;
+    background-color: rgba(255, 255, 255, 0.1);
+    cursor: pointer;
+}
+
+.toast-close:hover {
+    background-color: rgba(255, 255, 255, 0.25);
+}
+
+.toast-error {
+    border-left-color: #ef4444;
+}
+
+.toast-info {
+    border-left-color: #38bdf8;
+}
+
+.toast-hide {
+    opacity: 0;
+    transform: translateY(0.5rem);
+}
+
+/* Zväčšená fotografia (lightbox) */
+.lightbox {
+    max-width: min(92vw, 60rem);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    overflow: visible;
+}
+
+.lightbox::backdrop {
+    background-color: rgba(2, 6, 23, 0.85);
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+}
+
+.lightbox[open] {
+    animation: fadeIn 0.25s ease both;
+}
+
+.lightbox[open] img {
+    animation: zoomIn 0.25s ease both;
+}
+
+.lightbox figure {
+    margin: 0;
+}
+
+.lightbox img {
+    display: block;
+    max-width: 100%;
+    max-height: 82vh;
+    margin: 0 auto;
+    border-radius: 0.6rem;
+}
+
+.lightbox figcaption {
+    margin-top: 0.6rem;
+    text-align: center;
+    color: #e2e8f0;
+    background-color: transparent;
+}
+
+.lightbox-close {
+    position: fixed;
+    top: 1rem;
+    right: 1.25rem;
+    width: 2.75rem;
+    height: 2.75rem;
+    border: 0;
+    border-radius: 50%;
+    font-size: 1.8rem;
+    line-height: 1;
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.14);
+    cursor: pointer;
+}
+
+.lightbox-close:hover {
+    background-color: rgba(255, 255, 255, 0.28);
+}
+
+.footer-note {
+    margin: 0.3rem 0 0 0;
+    font-size: 0.8rem;
+    color: #94a3b8;
+    background-color: transparent;
+}
+
+/* Jemné animácie */
+#router-view > * {
+    animation: fadeUp 0.45s ease both;
+}
+
+#router-view > .feature-grid {
+    animation-delay: 0.08s;
+}
+
+#router-view > .gallery-section {
+    animation-delay: 0.16s;
+}
+
+a:focus-visible,
+button:focus-visible {
+    outline: 0.15rem solid #0284c7;
+    outline-offset: 0.15rem;
+}
+
+.site-header a:focus-visible,
+.site-header button:focus-visible,
+.hero a:focus-visible,
+.hero button:focus-visible,
+.lightbox button:focus-visible {
+    outline-color: #38bdf8;
+}
+
+/* prilepená hlavička nesmie zakryť cieľ posúvania (napr. nadpis komentárov) */
+html {
+    scroll-padding-top: 9rem;
+}
+
+@keyframes fadeUp {
+    from { opacity: 0; transform: translateY(0.75rem); }
+    to { opacity: 1; transform: none; }
+}
+
+@keyframes float {
+    0%, 100% { translate: 0 0; }
+    50% { translate: 0 -0.5rem; }
+}
+
+@keyframes shimmer {
+    from { background-position: 100% 0; }
+    to { background-position: 0 0; }
+}
+
+@keyframes toastIn {
+    from { opacity: 0; transform: translateY(0.75rem); }
+    to { opacity: 1; transform: none; }
+}
+
+@keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes zoomIn {
+    from { opacity: 0; transform: scale(0.96); }
+    to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+/* Responzívny dizajn pre menšie obrazovky */
+@media screen and (max-width: 52rem) {
+    .page-layout {
+        grid-template-columns: 1fr;
+    }
+
+    .header-inner {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .post-card {
+        padding: 1.15rem 1.2rem;
+    }
+
+    .user-box {
+        width: 100%;
+    }
+
+    .site-header {
+        position: static;
+    }
+
+    .header-inner {
+        gap: 0.65rem;
+    }
+
+    html {
+        scroll-padding-top: 0;
+    }
+
+    .site-nav {
+        width: 100%;
+        gap: 0.35rem;
+    }
+
+    .nav-link {
+        white-space: nowrap;
+        padding: 0.45rem 0.8rem;
+    }
+
+    .hero {
+        grid-template-columns: 1fr;
+        padding: 1.75rem 1.25rem;
+    }
+
+    .hero-media img {
+        max-width: 11rem;
+    }
+
+    .feature-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .gallery {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .article-thumb {
+        width: 5.5rem;
+        height: 4.5rem;
+    }
+}
