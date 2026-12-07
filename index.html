@@ -888,17 +888,245 @@
         text-align: center;
       }
     }
+    /* ===== Language switch ===== */
+    .utility-wrap {
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .lang-switch {
+      position: relative;
+      display: inline-grid;
+      grid-template-columns: repeat(3, 1fr);
+      padding: 3px;
+      background: rgba(15, 15, 19, 0.78);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+    }
+
+    .lang-indicator {
+      position: absolute;
+      top: 3px;
+      bottom: 3px;
+      left: 3px;
+      width: calc((100% - 6px) / 3);
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      transform: translateX(calc(var(--lang-index, 0) * 100%));
+      transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+      pointer-events: none;
+    }
+
+    .lang-btn {
+      position: relative;
+      z-index: 1;
+      min-width: 40px;
+      padding: 6px 10px;
+      background: none;
+      border: 0;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: color 0.2s ease;
+    }
+
+    .lang-btn:hover { color: var(--text-secondary); }
+    .lang-btn[aria-pressed="true"] { color: var(--text-primary); }
+
+    main, .lang-fade { transition: opacity 0.18s ease; }
+    body.lang-switching main { opacity: 0.25; }
+
+    /* ===== Ambient aurora ===== */
+    .aurora {
+      position: fixed;
+      inset: 0;
+      z-index: -3;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    .aurora span {
+      position: absolute;
+      width: 46vmax;
+      height: 46vmax;
+      border-radius: 50%;
+      filter: blur(90px);
+      opacity: 0.16;
+      will-change: transform;
+    }
+
+    .aurora .a1 {
+      top: -22vmax;
+      left: -10vmax;
+      background: #3b82f6;
+      animation: drift1 26s ease-in-out infinite alternate;
+    }
+
+    .aurora .a2 {
+      top: 30vh;
+      right: -24vmax;
+      background: #10b981;
+      opacity: 0.09;
+      animation: drift2 32s ease-in-out infinite alternate;
+    }
+
+    @keyframes drift1 {
+      to { transform: translate(18vmax, 10vmax) scale(1.15); }
+    }
+
+    @keyframes drift2 {
+      to { transform: translate(-14vmax, -12vmax) scale(0.9); }
+    }
+
+    /* ===== Scroll progress ===== */
+    .scroll-progress {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      z-index: 50;
+      background: linear-gradient(90deg, var(--accent), var(--emerald));
+      transform-origin: 0 50%;
+      transform: scaleX(var(--progress, 0));
+      pointer-events: none;
+    }
+
+    /* ===== Hero name ===== */
+    h1 {
+      background: linear-gradient(100deg, #ffffff 0%, #e4e4e7 40%, #8fb6ff 70%, #6ee7b7 100%);
+      background-size: 220% 100%;
+      background-position: 0% 50%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      animation: name-sheen 9s ease-in-out infinite alternate;
+    }
+
+    @keyframes name-sheen {
+      to { background-position: 100% 50%; }
+    }
+
+    /* ===== Border light that follows the cursor ===== */
+    @property --glow {
+      syntax: '<number>';
+      inherits: true;
+      initial-value: 0;
+    }
+
+    .bento-card {
+      --glow: 0;
+      transition: background-color 0.25s ease, border-color 0.25s ease, transform 0.2s ease, --glow 0.35s ease;
+    }
+
+    .bento-card .edge {
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      border-radius: inherit;
+      padding: 1px;
+      background: radial-gradient(
+        240px circle at var(--mouse-x) var(--mouse-y),
+        rgba(125, 170, 255, calc(var(--glow) * 0.75)),
+        rgba(16, 185, 129, calc(var(--glow) * 0.25)) 45%,
+        transparent 75%
+      );
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor;
+      mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+      pointer-events: none;
+    }
+
+    @media (hover: hover) {
+      .bento-card:hover { --glow: 1; }
+    }
+
+    /* Featured card: light sweeping along the top edge */
+    .project-card.featured::before {
+      height: 1px;
+      background: linear-gradient(90deg, transparent 0%, rgba(16, 185, 129, 0.0) 30%, rgba(16, 185, 129, 0.85) 50%, rgba(16, 185, 129, 0.0) 70%, transparent 100%);
+      background-size: 250% 100%;
+      animation: edge-sweep 5.5s linear infinite;
+    }
+
+    @keyframes edge-sweep {
+      from { background-position: 125% 0; }
+      to { background-position: -125% 0; }
+    }
+
+    .stat-value.accent {
+      text-shadow: 0 0 18px rgba(16, 185, 129, 0.35);
+    }
+
+    /* ===== Staggered scroll reveal (only when JS runs) ===== */
+    .js-reveal .bento-grid > .bento-card {
+      opacity: 0;
+      transform: translateY(16px);
+      transition: opacity 0.6s cubic-bezier(0.16, 1, 0.3, 1), transform 0.6s cubic-bezier(0.16, 1, 0.3, 1),
+        background-color 0.25s ease, border-color 0.25s ease, --glow 0.35s ease;
+      transition-delay: var(--reveal-delay, 0ms);
+    }
+
+    .js-reveal .bento-grid > .bento-card.is-in {
+      opacity: 1;
+      transform: none;
+    }
+
+    .js-reveal .bento-grid > .bento-card.is-in.revealed {
+      transition: background-color 0.25s ease, border-color 0.25s ease, transform 0.2s ease, --glow 0.35s ease;
+      transition-delay: 0ms;
+    }
+
+    @media print {
+      .js-reveal .bento-grid > .bento-card { opacity: 1 !important; transform: none !important; }
+      .aurora, .scroll-progress, .lang-switch { display: none; }
+    }
+
+    .js-reveal .bento-grid > .social-card.is-in:hover {
+      transform: translateY(-2px);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .aurora span,
+      h1,
+      .project-card.featured::before { animation: none; }
+      .js-reveal .bento-grid > .bento-card { opacity: 1; transform: none; transition: none; }
+      .lang-indicator { transition: none; }
+    }
+
+    @media (max-width: 600px) {
+      .utility-pill .loc-label { display: none; }
+      .email-actions { flex-wrap: wrap; }
+      .email-actions .btn { flex: 1 1 auto; }
+      .utility-pill .loc-sep { display: none; }
+    }
   </style>
 </head>
 <body>
+  <div class="aurora" aria-hidden="true"><span class="a1"></span><span class="a2"></span></div>
+  <div class="scroll-progress" aria-hidden="true"></div>
   <div class="container">
 
     <!-- 1. TOP UTILITY PILL -->
-    <header class="utility-wrap reveal" aria-label="Local time">
-      <div class="utility-pill">
+    <header class="utility-wrap reveal">
+      <div class="lang-switch" role="group" aria-label="Language" data-i18n-aria="a.lang">
+        <span class="lang-indicator" aria-hidden="true"></span>
+        <button type="button" class="lang-btn" data-lang="en" lang="en" aria-pressed="true" aria-label="English">EN</button>
+        <button type="button" class="lang-btn" data-lang="sk" lang="sk" aria-pressed="false" aria-label="Slovenčina">SK</button>
+        <button type="button" class="lang-btn" data-lang="de" lang="de" aria-pressed="false" aria-label="Deutsch">DE</button>
+      </div>
+      <div class="utility-pill" role="group" aria-label="Local time" data-i18n-aria="a.time">
         <span class="live-dot" aria-hidden="true"></span>
-        <span>Košice, SK</span>
-        <span aria-hidden="true">·</span>
+        <span class="loc-label">Košice, SK</span>
+        <span class="loc-sep" aria-hidden="true">·</span>
         <time id="local-time">--:--:-- CET</time>
       </div>
     </header>
@@ -906,12 +1134,12 @@
     <main>
 
       <!-- 2. HERO ROW -->
-      <section class="bento-grid reveal" aria-label="Introduction and highlights">
+      <section class="bento-grid reveal" aria-label="Introduction and highlights" data-i18n-aria="a.intro">
         <article class="bento-card hero-card col-8">
           <div>
-            <div class="hero-eyebrow">Business Informatics @ FEI TUKE</div>
+            <div class="hero-eyebrow" data-i18n="hero.eyebrow">Business Informatics @ FEI TUKE</div>
             <h1>Michal Kubičár</h1>
-            <p class="hero-bio">
+            <p class="hero-bio" data-i18n-html="hero.bio">
               2nd-year student at the intersection of <strong>business and IT</strong>, focused on project coordination, process modeling (BPMN), and data analysis. Driven by ROI, systems thinking, and practical execution. Outside of university, I spend my time on fundamental equity investing and structured strength training.
             </p>
           </div>
@@ -921,31 +1149,31 @@
                 <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/>
                 <circle cx="12" cy="10" r="3"/>
               </svg>
-              Košice / Spišská Nová Ves, Slovakia
+              <span data-i18n="hero.loc">Košice / Spišská Nová Ves, Slovakia</span>
             </span>
             <span class="meta-chip">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M22 10v6M2 10l10-5 10 5-10 5z"/>
                 <path d="M6 12v5c3 3 9 3 12 0v-5"/>
               </svg>
-              FEI TUKE (2025 – Present)
+              <span data-i18n="hero.uni">FEI TUKE (2025 – Present)</span>
             </span>
           </div>
         </article>
 
         <!-- 3-Row Snapshot Metrics -->
-        <aside class="bento-card snapshot-card col-4" aria-label="Snapshot metrics">
+        <aside class="bento-card snapshot-card col-4" aria-label="Snapshot" data-i18n-aria="a.snap">
           <div class="stat-tile">
-            <div class="stat-value accent">2nd Place</div>
-            <div class="stat-label">National PM Hackathon</div>
+            <div class="stat-value accent" data-i18n="stat.s1v">2nd Place</div>
+            <div class="stat-label" data-i18n="stat.s1l">National PM Hackathon</div>
           </div>
           <div class="stat-tile">
-            <div class="stat-value">3 Seasons</div>
-            <div class="stat-label">Intl. Event Structures</div>
+            <div class="stat-value" data-i18n="stat.s2v">3 Seasons</div>
+            <div class="stat-label" data-i18n="stat.s2l">Intl. Event Structures</div>
           </div>
           <div class="stat-tile">
-            <div class="stat-value">4-Day Split</div>
-            <div class="stat-label">Upper / Lower Strength</div>
+            <div class="stat-value" data-i18n="stat.s3v">4-Day Split</div>
+            <div class="stat-label" data-i18n="stat.s3l">Upper / Lower Strength</div>
           </div>
         </aside>
       </section>
@@ -953,7 +1181,7 @@
       <!-- 3. FOCUS & MINDSET -->
       <section class="section-group reveal" aria-labelledby="focus-heading">
         <div class="section-header">
-          <h2 id="focus-heading" class="section-label">Focus &amp; Mindset</h2>
+          <h2 id="focus-heading" class="section-label" data-i18n="sec.focus">Focus &amp; Mindset</h2>
           <div class="section-line" aria-hidden="true"></div>
         </div>
 
@@ -966,8 +1194,8 @@
                   <polyline points="16 7 22 7 22 13"/>
                 </svg>
               </div>
-              <h3 class="card-title">Equity Investing &amp; Valuation</h3>
-              <p class="card-text">
+              <h3 class="card-title" data-i18n="f1.title">Equity Investing &amp; Valuation</h3>
+              <p class="card-text" data-i18n="f1.text">
                 Long-term investor combining core index ETFs with high-conviction individual stocks. I evaluate businesses through fundamentals, competitive moats, capital efficiency (ROIC), and DCF valuation models.
               </p>
             </div>
@@ -988,14 +1216,14 @@
                   <path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>
                 </svg>
               </div>
-              <h3 class="card-title">AI &amp; Systems Thinking</h3>
-              <p class="card-text">
+              <h3 class="card-title" data-i18n="f2.title">AI &amp; Systems Thinking</h3>
+              <p class="card-text" data-i18n="f2.text">
                 I use AI tools and structured workflows to automate routine work, cut low-ROI tasks, and make faster, data-backed decisions.
               </p>
             </div>
             <div class="focus-footer">
-              <span>Automation</span><span class="sep">·</span>
-              <span>High-ROI</span><span class="sep">·</span>
+              <span data-i18n="f2.t1">Automation</span><span class="sep">·</span>
+              <span data-i18n="f2.t2">High-ROI</span><span class="sep">·</span>
               <span>Workflows</span>
             </div>
           </article>
@@ -1011,15 +1239,15 @@
                   <path d="M6.404 12.768a2 2 0 1 1-2.829-2.829l1.768-1.767a2 2 0 1 1-2.828-2.829l2.828-2.828a2 2 0 1 1 2.829 2.828l1.767-1.768a2 2 0 1 1 2.829 2.829z"/>
                 </svg>
               </div>
-              <h3 class="card-title">Physical Discipline</h3>
-              <p class="card-text">
+              <h3 class="card-title" data-i18n="f3.title">Physical Discipline</h3>
+              <p class="card-text" data-i18n="f3.text">
                 Structured 4-day Upper/Lower strength training split (logged on Hevy), paired with running and hiking. Consistency in training directly drives focus and mental output.
               </p>
             </div>
             <div class="focus-footer">
-              <span>Strength</span><span class="sep">·</span>
-              <span>Running</span><span class="sep">·</span>
-              <span>Hiking</span>
+              <span data-i18n="f3.t1">Strength</span><span class="sep">·</span>
+              <span data-i18n="f3.t2">Running</span><span class="sep">·</span>
+              <span data-i18n="f3.t3">Hiking</span>
             </div>
           </article>
         </div>
@@ -1028,7 +1256,7 @@
       <!-- 4. SELECTED PROJECTS & EXPERIENCE -->
       <section class="section-group reveal" aria-labelledby="projects-heading">
         <div class="section-header">
-          <h2 id="projects-heading" class="section-label">Selected Projects &amp; Experience</h2>
+          <h2 id="projects-heading" class="section-label" data-i18n="sec.projects">Selected Projects &amp; Experience</h2>
           <div class="section-line" aria-hidden="true"></div>
         </div>
 
@@ -1036,15 +1264,15 @@
           <article class="bento-card project-card featured col-12">
             <div>
               <div class="project-top">
-                <h3 class="project-title">2nd Place – Sustainable Project Management Hackathon</h3>
+                <h3 class="project-title" data-i18n="p1.title">2nd Place – Sustainable Project Management Hackathon</h3>
                 <span class="badge emerald">11 / 2026</span>
               </div>
-              <p class="card-text">
-                Led a 5-member team (FEI TUKE) in a national competition of 10 teams from 6 universities (EUBA, PMI &amp; IPMA Slovakia). Designed the ReFood TUKE information system for 5 university canteens, delivering full project documentation (Project Charter, Scope, WBS, Risk Matrix, Business Case) and pitching it to the jury.
+              <p class="card-text" data-i18n="p1.text">
+                Led a 5-member team (FEI TUKE) in a national competition of 11 teams from 6 universities (EUBA, PMI &amp; IPMA Slovakia). Designed the ReFood TUKE information system for 5 university canteens, delivering full project documentation (Project Charter, Scope, WBS, Risk Matrix, Business Case) and pitching it to the jury.
               </p>
             </div>
             <div class="tag-row">
-              <span class="mono-tag">Team Lead</span>
+              <span class="mono-tag" data-i18n="p1.t1">Team Lead</span>
               <span class="mono-tag">ReFood TUKE</span>
               <span class="mono-tag">Project Charter</span>
               <span class="mono-tag">WBS</span>
@@ -1055,69 +1283,58 @@
           <article class="bento-card project-card col-6">
             <div>
               <div class="project-top">
-                <h3 class="project-title">FIFO Portfolio &amp; Dividend Tracker</h3>
-                <span class="badge">Personal Project</span>
+                <h3 class="project-title" data-i18n="p2.title">FIFO Portfolio &amp; Dividend Tracker</h3>
+                <span class="badge" data-i18n="p2.badge">Personal Project</span>
               </div>
-              <p class="card-text">
+              <p class="card-text" data-i18n="p2.text">
                 Private portfolio tracker I built for my own investing. Imports XTB and Trading 212 exports, matches every sale to its purchase lot (FIFO), tracks the Slovak 1-year tax-exemption test lot by lot and prepares the figures for the tax return. Also covers dividends, time-weighted return (TWR) and XIRR. Installs as an app; data never leaves the device.
               </p>
             </div>
             <div class="tag-row">
               <span class="mono-tag">XTB / T212 import</span>
               <span class="mono-tag">FIFO</span>
-              <span class="mono-tag">1-Year Tax Test</span>
+              <span class="mono-tag" data-i18n="p2.t3">1-Year Tax Test</span>
               <span class="mono-tag">TWR / XIRR</span>
               <span class="mono-tag">PWA</span>
             </div>
             <div class="project-links">
-              <a class="btn btn-primary" href="fifo-tracker/?demo=1&amp;lang=en">
-                View live demo
+              <a class="btn btn-primary" id="fifo-demo-link" href="fifo-tracker/?demo=1&amp;lang=en">
+                <span data-i18n="p2.btn">View live demo</span>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
               </a>
-              <a class="btn btn-secondary" href="https://github.com/misokubicar/misokubicar.github.io/tree/main/fifo-tracker" target="_blank" rel="noopener noreferrer">Source code</a>
             </div>
           </article>
 
           <article class="bento-card project-card col-6">
             <div>
               <div class="project-top">
-                <h3 class="project-title">International Event Structures · Konstrukt s.r.o.</h3>
+                <h3 class="project-title" data-i18n="p3.title">International Event Structures · Konstrukt s.r.o.</h3>
                 <span class="badge">2024 – 2026</span>
               </div>
-              <p class="card-text">
+              <p class="card-text" data-i18n="p3.text">
                 Three summer seasons working in an international crew across Belgium, the Netherlands, Germany, and Luxembourg. Built large-scale event structures under tight deadlines and strict safety standards.
               </p>
             </div>
             <div class="tag-row">
               <span class="mono-tag">BE / NL / DE / LU</span>
-              <span class="mono-tag">Operations</span>
-              <span class="mono-tag">High-Pressure Delivery</span>
+              <span class="mono-tag" data-i18n="p3.t2">Operations</span>
+              <span class="mono-tag" data-i18n="p3.t3">High-Pressure Delivery</span>
             </div>
           </article>
 
           <article class="bento-card project-card col-12">
             <div>
               <div class="project-top">
-                <h3 class="project-title">Svet smartfónov · Single-Page Blog</h3>
-                <span class="badge">University Project</span>
+                <h3 class="project-title">Svet smartfónov</h3>
+                <span class="badge" data-i18n="p4.badge">Course Assignment</span>
               </div>
-              <p class="card-text">
-                Single-page blog about choosing smartphones, built for the Web Technologies course at FEI TUKE. A client-side hash router drives a paginated article list, creating, editing and deleting articles over a REST API (XMLHttpRequest), paginated comments, and Google Sign-In that fills in the author name. Responsive layout with a photo gallery. Articles load only inside the TUKE network (the course server is VPN-only), so the public version shows the layout, gallery and visitor opinions.
-              </p>
-            </div>
-            <div class="tag-row">
-              <span class="mono-tag">REST API</span>
-              <span class="mono-tag">Hash Router</span>
-              <span class="mono-tag">Google Sign-In</span>
-              <span class="mono-tag">Vanilla JS</span>
-              <span class="mono-tag">Responsive UI</span>
+              <p class="card-text" data-i18n="p4.text">A simple blog about smartphones I built as a credit assignment for the Web Technologies Analysis course at FEI TUKE. Articles load only on the university network.</p>
             </div>
             <div class="project-links">
               <a class="btn btn-primary" href="svet-smartfonov/">
-                View live site
+                <span data-i18n="p4.btn">View site</span>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
               </a>
-              <a class="btn btn-secondary" href="https://github.com/misokubicar/misokubicar.github.io/tree/main/svet-smartfonov" target="_blank" rel="noopener noreferrer">Source code</a>
             </div>
           </article>
         </div>
@@ -1126,7 +1343,7 @@
       <!-- 5. SKILLS & TOOLS -->
       <section class="section-group reveal" aria-labelledby="skills-heading">
         <div class="section-header">
-          <h2 id="skills-heading" class="section-label">Skills &amp; Tools</h2>
+          <h2 id="skills-heading" class="section-label" data-i18n="sec.skills">Skills &amp; Tools</h2>
           <div class="section-line" aria-hidden="true"></div>
         </div>
 
@@ -1134,14 +1351,14 @@
           <article class="bento-card skills-card col-6">
             <h3 class="skill-heading">
               <span class="dot" aria-hidden="true"></span>
-              Project Management &amp; Analysis
+              <span data-i18n="sk1.title">Project Management &amp; Analysis</span>
             </h3>
             <div class="skill-pills">
               <span class="skill-pill">Project Charter</span>
               <span class="skill-pill">Scope &amp; WBS</span>
-              <span class="skill-pill">Risk &amp; Stakeholder Matrix</span>
+              <span class="skill-pill" data-i18n="pill.risk">Risk &amp; Stakeholder Matrix</span>
               <span class="skill-pill">BPMN 2.0 (Bizagi)</span>
-              <span class="skill-pill">SWOT &amp; Value Analysis</span>
+              <span class="skill-pill" data-i18n="pill.swot">SWOT &amp; Value Analysis</span>
               <span class="skill-pill">Trello</span>
             </div>
           </article>
@@ -1149,13 +1366,13 @@
           <article class="bento-card skills-card col-6">
             <h3 class="skill-heading">
               <span class="dot" aria-hidden="true"></span>
-              Data, IT &amp; Productivity
+              <span data-i18n="sk2.title">Data, IT &amp; Productivity</span>
             </h3>
             <div class="skill-pills">
               <span class="skill-pill">MS Excel &amp; PowerPoint</span>
-              <span class="skill-pill">AI Workflows &amp; Prompting (Advanced)</span>
-              <span class="skill-pill">Python &amp; C (Fundamentals)</span>
-              <span class="skill-pill">IT Architecture Basics</span>
+              <span class="skill-pill" data-i18n="pill.ai">AI Workflows &amp; Prompting (Advanced)</span>
+              <span class="skill-pill" data-i18n="pill.py">Python &amp; C (Fundamentals)</span>
+              <span class="skill-pill" data-i18n="pill.arch">IT Architecture Basics</span>
               <span class="skill-pill">VS Code</span>
             </div>
           </article>
@@ -1165,7 +1382,7 @@
       <!-- 6. PROFILES & CONTACT -->
       <section class="section-group reveal" aria-labelledby="contact-heading">
         <div class="section-header">
-          <h2 id="contact-heading" class="section-label">Profiles &amp; Contact</h2>
+          <h2 id="contact-heading" class="section-label" data-i18n="sec.contact">Profiles &amp; Contact</h2>
           <div class="section-line" aria-hidden="true"></div>
         </div>
 
@@ -1181,7 +1398,7 @@
             </div>
             <div>
               <div class="social-name">LinkedIn</div>
-              <div class="social-sub">Professional Profile &amp; CV</div>
+              <div class="social-sub" data-i18n="c.li">Professional Profile &amp; CV</div>
             </div>
           </a>
 
@@ -1195,7 +1412,7 @@
             </div>
             <div>
               <div class="social-name">GitHub</div>
-              <div class="social-sub">Repositories &amp; Code</div>
+              <div class="social-sub" data-i18n="c.gh">Profile</div>
             </div>
           </a>
 
@@ -1217,23 +1434,23 @@
           <!-- Direct Email -->
           <div class="bento-card email-bar col-12">
             <div class="email-meta">
-              <span class="email-label">Direct Email</span>
+              <span class="email-label" data-i18n="c.email">Direct Email</span>
               <span class="email-address" id="email-text">misokubicar@gmail.com</span>
             </div>
             <div class="email-actions">
-              <a href="mailto:misokubicar@gmail.com" class="btn btn-secondary" aria-label="Send email to misokubicar@gmail.com">
+              <a href="mailto:misokubicar@gmail.com" class="btn btn-secondary" aria-label="Send email to misokubicar@gmail.com" data-i18n-aria="c.sendAria">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect width="20" height="16" x="2" y="4" rx="2"/>
                   <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
                 </svg>
-                Send email
+                <span data-i18n="c.send">Send email</span>
               </a>
               <button type="button" class="btn btn-primary" id="copy-btn">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>
                   <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
                 </svg>
-                <span id="copy-btn-label">Copy email</span>
+                <span id="copy-btn-label" data-i18n="c.copy">Copy email</span>
               </button>
             </div>
           </div>
@@ -1257,12 +1474,215 @@
   <!-- Toast -->
   <div class="toast" id="toast" role="status" aria-live="polite">
     <span class="toast-dot" aria-hidden="true"></span>
-    <span>Email copied to clipboard</span>
+    <span id="toast-text"></span>
   </div>
 
   <script>
     (function () {
       'use strict';
+
+      /* 0. Language switch (EN default, SK, DE) */
+      const I18N = {
+        sk: {
+          'hero.eyebrow': 'Hospodárska informatika @ FEI TUKE',
+          'hero.bio': 'Študent 2. ročníka na pomedzí <strong>biznisu a IT</strong>, zameraný na koordináciu projektov, modelovanie procesov (BPMN) a dátovú analýzu. Riadim sa ROI, systémovým myslením a praktickou realizáciou. Mimo školy sa venujem fundamentálnemu investovaniu do akcií a štruktúrovanému silovému tréningu.',
+          'hero.loc': 'Košice / Spišská Nová Ves, Slovensko',
+          'hero.uni': 'FEI TUKE (2025 – súčasnosť)',
+          'stat.s1v': '2. miesto',
+          'stat.s1l': 'Celoslovenský PM hackathon',
+          'stat.s2v': '3 sezóny',
+          'stat.s2l': 'Medzinárodné eventové konštrukcie',
+          'stat.s3v': '4-dňový split',
+          'stat.s3l': 'Silový tréning upper / lower',
+          'sec.focus': 'Zameranie a mindset',
+          'sec.projects': 'Vybrané projekty a skúsenosti',
+          'sec.skills': 'Zručnosti a nástroje',
+          'sec.contact': 'Profily a kontakt',
+          'f1.title': 'Investovanie do akcií a oceňovanie',
+          'f1.text': 'Investujem dlhodobo: jadro tvoria indexové ETF, doplnené o vybrané akcie, ktorým silne verím. Firmy hodnotím podľa fundamentov, konkurenčnej výhody (moat), efektivity kapitálu (ROIC) a pomocou DCF modelov.',
+          'f2.title': 'AI a systémové myslenie',
+          'f2.text': 'S AI nástrojmi a štruktúrovanými workflowmi automatizujem rutinu, škrtám úlohy s nízkym ROI a rozhodujem sa rýchlejšie na základe dát.',
+          'f2.t1': 'Automatizácia',
+          'f2.t2': 'Vysoké ROI',
+          'f3.title': 'Fyzická disciplína',
+          'f3.text': 'Štruktúrovaný 4-dňový silový split upper / lower (zapisujem v Hevy), k tomu beh a turistika. Pravidelný tréning mi priamo zlepšuje sústredenie a mentálny výkon.',
+          'f3.t1': 'Sila',
+          'f3.t2': 'Beh',
+          'f3.t3': 'Turistika',
+          'p1.title': '2. miesto · Hackathon udržateľného projektového manažmentu',
+          'p1.text': 'Viedol som 5-členný tím z FEI TUKE v celoslovenskej súťaži 11 tímov zo 6 univerzít (EUBA, PMI a IPMA Slovensko). Navrhli sme informačný systém ReFood TUKE pre 5 univerzitných jedální, odovzdali kompletnú projektovú dokumentáciu (Project Charter, rozsah, WBS, matica rizík, Business Case) a riešenie sme odprezentovali porote.',
+          'p1.t1': 'Vedúci tímu',
+          'p2.title': 'FIFO tracker portfólia a dividend',
+          'p2.badge': 'Osobný projekt',
+          'p2.text': 'Súkromný tracker portfólia, ktorý som si postavil na vlastné investovanie. Načíta exporty z XTB a Trading 212, každý predaj spáruje s nákupom (FIFO), pri každom nákupe zvlášť sleduje 1-ročný test oslobodenia od dane a pripraví čísla do daňového priznania. Rieši aj dividendy, časovo vážený výnos (TWR) a XIRR. Dá sa nainštalovať ako aplikácia a dáta nikdy neopustia zariadenie.',
+          'p2.t3': '1-ročný daňový test',
+          'p2.btn': 'Pozrieť demo',
+          'p3.title': 'Medzinárodné eventové konštrukcie · Konstrukt s.r.o.',
+          'p3.text': 'Tri letné sezóny v medzinárodnom tíme v Belgicku, Holandsku, Nemecku a Luxembursku. Stavali sme veľké eventové konštrukcie pod tlakom termínov a podľa prísnych bezpečnostných štandardov.',
+          'p3.t2': 'Prevádzka',
+          'p3.t3': 'Práca pod tlakom',
+          'p4.badge': 'Zápočtové zadanie',
+          'p4.text': 'Jednoduchý blog o smartfónoch, ktorý som spravil ako zápočtové zadanie z predmetu Analýza webových technológií na FEI TUKE. Články sa načítajú len v sieti univerzity.',
+          'p4.btn': 'Otvoriť stránku',
+          'sk1.title': 'Projektový manažment a analýza',
+          'sk2.title': 'Dáta, IT a produktivita',
+          'pill.risk': 'Matica rizík a stakeholderov',
+          'pill.swot': 'SWOT a hodnotová analýza',
+          'pill.ai': 'AI workflowy a prompting (pokročilá úroveň)',
+          'pill.py': 'Python a C (základy)',
+          'pill.arch': 'Základy IT architektúry',
+          'c.li': 'Profesijný profil a CV',
+          'c.gh': 'Profil',
+          'c.email': 'E-mail',
+          'c.send': 'Napísať e-mail',
+          'c.sendAria': 'Napísať e-mail na misokubicar@gmail.com',
+          'c.copy': 'Kopírovať e-mail',
+          'c.copied': 'Skopírované ✓',
+          'c.toast': 'E-mail skopírovaný do schránky',
+          'a.lang': 'Jazyk',
+          'a.time': 'Miestny čas',
+          'a.intro': 'Úvod a hlavné body',
+          'a.snap': 'V skratke'
+        },
+        de: {
+          'hero.eyebrow': 'Wirtschaftsinformatik @ FEI TUKE',
+          'hero.bio': 'Student im 2. Studienjahr an der Schnittstelle von <strong>Business und IT</strong>, mit Fokus auf Projektkoordination, Prozessmodellierung (BPMN) und Datenanalyse. Mich treiben ROI, Systemdenken und praktische Umsetzung an. Neben dem Studium beschäftige ich mich mit fundamentaler Aktienanalyse und strukturiertem Krafttraining.',
+          'hero.loc': 'Košice / Spišská Nová Ves, Slowakei',
+          'hero.uni': 'FEI TUKE (2025 – heute)',
+          'stat.s1v': '2. Platz',
+          'stat.s1l': 'Nationaler PM-Hackathon',
+          'stat.s2v': '3 Saisons',
+          'stat.s2l': 'Internationaler Eventbau',
+          'stat.s3v': '4-Tage-Split',
+          'stat.s3l': 'Krafttraining Upper / Lower',
+          'sec.focus': 'Fokus &amp; Denkweise',
+          'sec.projects': 'Ausgewählte Projekte &amp; Erfahrung',
+          'sec.skills': 'Kenntnisse &amp; Tools',
+          'sec.contact': 'Profile &amp; Kontakt',
+          'f1.title': 'Aktien &amp; Unternehmensbewertung',
+          'f1.text': 'Ich investiere langfristig: Index-ETFs als Basis, ergänzt um ausgewählte Einzelaktien, von denen ich fest überzeugt bin. Unternehmen bewerte ich anhand von Fundamentaldaten, Wettbewerbsvorteilen (Moats) und Kapitaleffizienz (ROIC) sowie mit DCF-Modellen.',
+          'f2.title': 'KI &amp; Systemdenken',
+          'f2.text': 'Mit KI-Tools und strukturierten Workflows automatisiere ich Routinearbeit, streiche Aufgaben mit niedrigem ROI und treffe schneller datenbasierte Entscheidungen.',
+          'f2.t1': 'Automatisierung',
+          'f2.t2': 'Hoher ROI',
+          'f3.title': 'Körperliche Disziplin',
+          'f3.text': 'Strukturierter 4-Tage-Kraftsplit Upper / Lower (protokolliert in Hevy), ergänzt durch Laufen und Wandern. Regelmäßiges Training stärkt direkt meine Konzentration und mentale Leistung.',
+          'f3.t1': 'Kraft',
+          'f3.t2': 'Laufen',
+          'f3.t3': 'Wandern',
+          'p1.title': '2. Platz · Hackathon für nachhaltiges Projektmanagement',
+          'p1.text': 'Ich leitete ein 5-köpfiges Team der FEI TUKE in einem landesweiten Wettbewerb mit 11 Teams von 6 Universitäten (EUBA, PMI &amp; IPMA Slowakei). Wir entwarfen das Informationssystem ReFood TUKE für 5 Universitätsmensen, lieferten die komplette Projektdokumentation (Project Charter, Scope, WBS, Risikomatrix, Business Case) und präsentierten es der Jury.',
+          'p1.t1': 'Teamleitung',
+          'p2.title': 'FIFO-Portfolio- &amp; Dividenden-Tracker',
+          'p2.badge': 'Eigenes Projekt',
+          'p2.text': 'Privater Portfolio-Tracker, den ich für meine eigene Geldanlage gebaut habe. Liest Exporte von XTB und Trading 212 ein, ordnet jeden Verkauf dem zugehörigen Kauf zu (FIFO), prüft die slowakische 1-Jahres-Steuerbefreiung pro Kauf und bereitet die Zahlen für die Steuererklärung vor. Dazu Dividenden, zeitgewichtete Rendite (TWR) und XIRR. Lässt sich als App installieren, die Daten verlassen nie das Gerät.',
+          'p2.t3': '1-Jahres-Steuertest',
+          'p2.btn': 'Live-Demo ansehen',
+          'p3.title': 'Internationaler Eventbau · Konstrukt s.r.o.',
+          'p3.text': 'Drei Sommersaisons in einer internationalen Crew in Belgien, den Niederlanden, Deutschland und Luxemburg. Aufbau großer Eventstrukturen unter hohem Zeitdruck und nach strengen Sicherheitsstandards.',
+          'p3.t2': 'Operations',
+          'p3.t3': 'Arbeit unter Zeitdruck',
+          'p4.badge': 'Studienprojekt',
+          'p4.text': 'Ein einfacher Blog über Smartphones, den ich als Studienleistung im Kurs „Analyse von Webtechnologien“ an der FEI TUKE gebaut habe. Die Artikel werden nur im Universitätsnetz geladen.',
+          'p4.btn': 'Seite ansehen',
+          'sk1.title': 'Projektmanagement &amp; Analyse',
+          'sk2.title': 'Daten, IT &amp; Produktivität',
+          'pill.risk': 'Risiko- &amp; Stakeholder-Matrix',
+          'pill.swot': 'SWOT- &amp; Wertanalyse',
+          'pill.ai': 'KI-Workflows &amp; Prompting (fortgeschritten)',
+          'pill.py': 'Python &amp; C (Grundlagen)',
+          'pill.arch': 'Grundlagen der IT-Architektur',
+          'c.li': 'Berufsprofil &amp; Lebenslauf',
+          'c.gh': 'Profil',
+          'c.email': 'E-Mail',
+          'c.send': 'E-Mail senden',
+          'c.sendAria': 'E-Mail an misokubicar@gmail.com senden',
+          'c.copy': 'Adresse kopieren',
+          'c.copied': 'Kopiert ✓',
+          'c.toast': 'E-Mail-Adresse kopiert',
+          'a.lang': 'Sprache',
+          'a.time': 'Ortszeit',
+          'a.intro': 'Einführung und Highlights',
+          'a.snap': 'Kurzüberblick'
+        }
+      };
+      const LANGS = ['en', 'sk', 'de'];
+      const STORAGE_KEY = 'mk-portfolio-lang';
+      const textNodes = document.querySelectorAll('[data-i18n]');
+      const htmlNodes = document.querySelectorAll('[data-i18n-html]');
+      const ariaNodes = document.querySelectorAll('[data-i18n-aria]');
+      const EN = { 'c.copied': 'Copied ✓', 'c.toast': 'Email copied to clipboard' };
+      textNodes.forEach((el) => { EN[el.dataset.i18n] = el.innerHTML; });
+      htmlNodes.forEach((el) => { EN[el.dataset.i18nHtml] = el.innerHTML; });
+      ariaNodes.forEach((el) => { EN[el.dataset.i18nAria] = el.getAttribute('aria-label'); });
+      I18N.en = EN;
+      let currentLang = 'en';
+
+      function t(key) {
+        const table = I18N[currentLang] || EN;
+        return table[key] !== undefined ? decode(table[key]) : decode(EN[key] || '');
+      }
+
+      function decode(str) {
+        return String(str).replace(/&amp;/g, '&');
+      }
+
+      function applyLang(lang) {
+        if (!LANGS.includes(lang)) lang = 'en';
+        currentLang = lang;
+        const table = I18N[lang];
+        const pick = (key) => (table[key] !== undefined ? table[key] : EN[key]);
+        textNodes.forEach((el) => {
+          if (el.id === 'copy-btn-label' && el.closest('.copied')) return;
+          el.innerHTML = pick(el.dataset.i18n);
+        });
+        htmlNodes.forEach((el) => { el.innerHTML = pick(el.dataset.i18nHtml); });
+        ariaNodes.forEach((el) => { el.setAttribute('aria-label', decode(pick(el.dataset.i18nAria))); });
+        document.documentElement.lang = lang;
+        const fifo = document.getElementById('fifo-demo-link');
+        if (fifo) fifo.setAttribute('href', 'fifo-tracker/?demo=1&lang=' + (lang === 'sk' ? 'sk' : 'en'));
+        document.querySelectorAll('.lang-btn').forEach((btn) => {
+          btn.setAttribute('aria-pressed', String(btn.dataset.lang === lang));
+        });
+        const sw = document.querySelector('.lang-switch');
+        if (sw) sw.style.setProperty('--lang-index', LANGS.indexOf(lang));
+      }
+
+      let initialLang = 'en';
+      try {
+        const fromUrl = new URLSearchParams(location.search).get('lang');
+        const stored = localStorage.getItem(STORAGE_KEY);
+        if (LANGS.includes(fromUrl)) initialLang = fromUrl;
+        else if (LANGS.includes(stored)) initialLang = stored;
+      } catch (err) { /* storage blocked: stay on EN */ }
+      applyLang(initialLang);
+
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      let targetLang = currentLang;
+      let switchTimer = null;
+      document.querySelectorAll('.lang-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const lang = btn.dataset.lang;
+          if (lang === targetLang) return;
+          targetLang = lang;
+          try { localStorage.setItem(STORAGE_KEY, lang); } catch (err) { /* ignore */ }
+          try {
+            const url = new URL(location.href);
+            if (url.searchParams.has('lang')) {
+              url.searchParams.delete('lang');
+              history.replaceState(null, '', url.pathname + url.search + url.hash);
+            }
+          } catch (err) { /* ignore */ }
+          if (switchTimer) clearTimeout(switchTimer);
+          if (reduceMotion) { applyLang(lang); return; }
+          document.body.classList.add('lang-switching');
+          switchTimer = setTimeout(() => {
+            switchTimer = null;
+            applyLang(targetLang);
+            document.body.classList.remove('lang-switching');
+          }, 170);
+        });
+      });
 
       /* 1. Live Local Time in Košice (Europe/Bratislava) */
       const timeEl = document.getElementById('local-time');
@@ -1335,13 +1755,15 @@
       function showCopiedFeedback() {
         if (!copyBtn || !copyBtnLabel) return;
         copyBtn.classList.add('copied');
-        copyBtnLabel.textContent = 'Copied ✓';
+        copyBtnLabel.textContent = t('c.copied');
+        const toastText = document.getElementById('toast-text');
+        if (toastText) toastText.textContent = t('c.toast');
         if (toastEl) toastEl.classList.add('show');
 
         if (copyResetTimer) clearTimeout(copyResetTimer);
         copyResetTimer = setTimeout(() => {
           copyBtn.classList.remove('copied');
-          copyBtnLabel.textContent = 'Copy email';
+          copyBtnLabel.textContent = t('c.copy');
           if (toastEl) toastEl.classList.remove('show');
         }, 2200);
       }
@@ -1361,6 +1783,52 @@
           }
         });
       }
+
+      /* 4. Cursor-following border light (one element per card) */
+      document.querySelectorAll('.bento-card').forEach((card) => {
+        const edge = document.createElement('span');
+        edge.className = 'edge';
+        edge.setAttribute('aria-hidden', 'true');
+        card.appendChild(edge);
+      });
+
+      /* 5. Staggered reveal of cards on scroll */
+      if (!reduceMotion && 'IntersectionObserver' in window) {
+        document.documentElement.classList.add('js-reveal');
+        const cards = document.querySelectorAll('.bento-grid > .bento-card');
+        document.querySelectorAll('.bento-grid').forEach((grid) => {
+          Array.from(grid.children).forEach((card, i) => {
+            card.style.setProperty('--reveal-delay', `${Math.min(i, 5) * 70}ms`);
+          });
+        });
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach((entry) => {
+            if (!entry.isIntersecting) return;
+            const card = entry.target;
+            card.classList.add('is-in');
+            io.unobserve(card);
+            setTimeout(() => card.classList.add('revealed'), 900);
+          });
+        }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
+        cards.forEach((card) => io.observe(card));
+      }
+
+      /* 6. Thin scroll progress bar */
+      const progressEl = document.querySelector('.scroll-progress');
+      let progressTicking = false;
+      function updateProgress() {
+        const max = document.documentElement.scrollHeight - window.innerHeight;
+        const ratio = max > 0 ? Math.min(window.scrollY / max, 1) : 0;
+        if (progressEl) progressEl.style.setProperty('--progress', ratio.toFixed(4));
+        progressTicking = false;
+      }
+      window.addEventListener('scroll', () => {
+        if (!progressTicking) {
+          progressTicking = true;
+          requestAnimationFrame(updateProgress);
+        }
+      }, { passive: true });
+      updateProgress();
     })();
   </script>
 </body>

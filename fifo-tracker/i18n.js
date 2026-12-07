@@ -573,7 +573,6 @@
 
     'foot.disclaimer': 'Orientačný nástroj, nie daňové ani investičné poradenstvo. Pred podaním daňového priznania si výsledky over.',
     'foot.privacy': 'Dáta sú uložené len v tomto prehliadači.',
-    'foot.source': 'Zdrojový kód',
     'foot.by': 'Vytvoril Michal Kubičár',
 
     'buy': 'Nákup',
@@ -1155,7 +1154,6 @@
 
     'foot.disclaimer': 'An estimate, not tax or investment advice. Double-check the numbers before you file a tax return.',
     'foot.privacy': 'Data is stored only in this browser.',
-    'foot.source': 'Source code',
     'foot.by': 'Built by Michal Kubičár',
 
     'buy': 'Buy',
