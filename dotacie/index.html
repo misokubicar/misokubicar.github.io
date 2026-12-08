@@ -72,6 +72,18 @@
   .stat span{color:var(--mute);font-size:12px}
   .hint{margin:12px 2px 0;font-size:14.5px;color:var(--mute)}
   .hint b{color:var(--text)}
+  .hint strong{display:block;font-size:15.5px;margin-bottom:2px}
+  .hint.good,.hint.meh,.hint.off{border-radius:14px;padding:10px 12px;margin-top:12px;width:100%;text-align:left}
+  .hint.off{background:var(--card2);border:1px solid var(--line)}
+  .formula{display:block;margin:4px 0 6px;padding:6px 10px;border-radius:10px;background:rgba(0,0,0,.25);color:var(--text);font-size:14px;line-height:1.5}
+  .formula span{white-space:nowrap}
+  .formula i{font-style:normal;color:var(--mute);font-size:12px}
+  .hint.good .formula b{color:var(--mint)}
+  .hint.meh .formula b{color:var(--amber)}
+  .hint.good{background:#12261a;border:1px solid var(--mint-d)}
+  .hint.good strong{color:var(--mint)}
+  .hint.meh{background:#1d1a12;border:1px solid #5a4520}
+  .hint.meh strong{color:var(--amber)}
 
   /* ---- quick + month card ---- */
   .quickrow{margin:12px -16px 0;padding:0 16px}
@@ -659,24 +671,35 @@
     $('sBackLbl').textContent = isToday ? 'vráti sa' : 'vrátilo sa';
     setEur($('sNet'), d.net);
 
-    // tip
-    let h = '';
+    // verdikt: oplatí sa ísť do ďalšej dotácie?
+    // vzorec: reálne zaplatíš = koľko ešte dokúpiť − koľko sa vráti
+    const seur = v => (v < 0 ? '−' : '') + eur(Math.abs(v));
+    let h = '', cls = 'off';
     if (blocked){
-      h = d.count ? `Dnes ešte dostaneš ${eur(d.back)}, potom je limit tohto mesiaca vyčerpaný.`
-                  : `Limit ${eur(m.cap)} na tento mesiac je vyčerpaný. Ďalšie nákupy sa už nedotujú.`;
+      h = `<strong>Ďalšia dotácia už nebude</strong>` + (d.count
+        ? `Dnes ešte dostaneš ${eur(d.back)}, potom je mesačný limit vyčerpaný.`
+        : `Mesačný limit ${eur(m.cap)} je vyčerpaný, nové dotácie až budúci mesiac.`);
     } else if (d.capped){
-      h = `<span class="warn">Narazil si na mesačný limit</span>, uplatní sa len ${d.count} z ${d.raw}.`;
+      h = `<strong>Ďalšia dotácia už nebude</strong>Narazil si na mesačný limit, uplatní sa ${d.count} z ${d.raw}.`;
     } else if (atMax){
-      h = `Maximum na deň máš. Späť dostaneš <b>${eur(d.back)}</b>.`;
-    } else if (d.elig === 0){
-      h = `Nakúp aspoň za <b>${eur(c.thr)}</b> a po polnoci sa ti vráti <b>${eur(c.sub)}</b>.`;
-    } else if (d.raw === 0){
-      h = `Prikúp ešte za <b>${eur(need)}</b> a vráti sa <b>${eur(c.sub)}</b>.`;
+      h = `<strong>Dnes máš maximum</strong>${d.count}× dotácia, späť dostaneš ${eur(d.back)}. Ďalší nákup už nič nevráti.`;
     } else {
-      h = `Ďalších <b>${eur(c.sub)}</b> späť, ak prikúpiš ešte za <b>${eur(need)}</b>.` +
-          (need <= c.sub ? ` <span class="ok">Oplatí sa.</span>` : '');
+      const net = need - c.sub;
+      const formula = `<span class="formula num"><span><i>dokúpiš</i> ${eur(need)}</span> <span>− <i>vráti sa</i> ${eur(c.sub)}</span> <span>= <i>reálne</i> <b>${seur(net)}</b></span></span>`;
+      if (net <= 0){
+        cls = 'good';
+        h = `<strong>✓ Oplatí sa ísť do ${d.raw+1}. dotácie</strong>${formula}` +
+            (net < 0 ? `Dokúp za aspoň ${eur(need)}. Všetko do ${eur(c.sub)} máš reálne zadarmo.` : `Dokúp za ${eur(need)}, reálne ťa to nestojí nič.`);
+      } else {
+        cls = 'meh';
+        h = `<strong>✗ Neoplatí sa, ak nič nepotrebuješ</strong>${formula}` +
+            (d.elig === 0
+              ? `Jedlo za ${eur(c.thr)} ťa reálne stojí ${eur(net)}. Ak ideš jesť, dotáciu ber.`
+              : `Ďalšia dotácia by ťa reálne stála ${eur(net)}. Ak aj tak niečo chceš, ber.`);
+      }
     }
     $('hint').innerHTML = h;
+    $('hint').className = 'hint ' + cls;
 
     // banner: iný deň
     const dw = $('dayWarn');
@@ -872,7 +895,7 @@
   }
 
   // ================= panel: zapísať sumu =================
-  let sheetOpen = false, buf = '', deps = 0;
+  let sheetOpen = false, buf = '', deps = 0, pendingBack = 0, pushed = false;
   const bufCents = () => { const v = parseCents(buf); return Number.isFinite(v) ? v : 0; };
 
   function openSheet(){
@@ -882,9 +905,11 @@
     const s = $('sheet');
     s.hidden = false; s.removeAttribute('inert'); s.setAttribute('aria-hidden','false');
     $('backdrop').classList.add('on');
-    requestAnimationFrame(() => s.classList.add('on'));
+    void s.offsetWidth; // prepočet rozloženia, aby animácia nábehu prebehla
+    s.classList.add('on');
     document.body.style.overflow = 'hidden';
-    try{ history.pushState({ sheet:true }, ''); }catch(e){}
+    pushed = false;
+    if (!pendingBack){ try{ history.pushState({ sheet:true }, ''); pushed = true; }catch(e){} }
     renderSheet();
     $('closeSheet').focus({ preventScroll:true });
   }
@@ -898,10 +923,18 @@
     s.setAttribute('inert',''); s.setAttribute('aria-hidden','true');
     document.body.style.overflow = '';
     if (document.activeElement && s.contains(document.activeElement)) document.activeElement.blur();
-    if (!fromPop && history.state && history.state.sheet){ try{ history.back(); }catch(e){} }
+    if (!fromPop && pushed){ pendingBack++; try{ history.back(); }catch(e){ pendingBack = 0; } }
+    pushed = false;
     if (tab === 'dnes') $('fab').focus({ preventScroll:true });
   }
-  window.addEventListener('popstate', () => { if (sheetOpen) closeSheet(true); });
+  window.addEventListener('popstate', () => {
+    if (pendingBack){ // toto „späť“ sme spustili sami pri zatvorení panelu
+      pendingBack--;
+      if (!pendingBack && sheetOpen && !pushed){ try{ history.pushState({ sheet:true }, ''); pushed = true; }catch(e){} }
+      return;
+    }
+    if (sheetOpen) closeSheet(true);
+  });
 
   function press(k){
     if (k === 'del') buf = buf.slice(0, -1);
@@ -946,7 +979,8 @@
     } else if (noSub){
       p = 'Zaráta sa do útraty, nie do dotácie.';
     } else if (cnt > d.count){
-      p = `<span class="ok">✓ ${cnt}. dotácia: +${eur((cnt - d.count) * c.sub)} späť</span>`;
+      const gain = (cnt - d.count) * c.sub, net = amt - gain;
+      p = `<span class="ok">✓ ${cnt}. dotácia: +${eur(gain)} späť</span> · ` + (net <= 0 ? '<b>reálne zadarmo</b>' : `reálne <b>${eur(net)}</b>`);
     } else if (raw >= c.maxDay){
       p = 'Denné maximum, ďalšia dotácia už nebude.';
     } else if (monthLeft <= 0){
