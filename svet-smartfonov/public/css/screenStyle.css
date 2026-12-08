@@ -1289,3 +1289,42 @@ html {
         height: 4.5rem;
     }
 }
+/* Prepínač zoznamu: Moje články / Všetky na serveri */
+.list-tabs {
+    display: inline-flex;
+    gap: 0.25rem;
+    padding: 0.25rem;
+    margin: 0 0 1.15rem 0;
+    border-radius: 999px;
+    background-color: #e2e8f0;
+}
+
+.list-tab {
+    padding: 0.4rem 0.95rem;
+    border-radius: 999px;
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: #334155;
+    background-color: transparent;
+    text-decoration: none;
+    transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.list-tab:hover {
+    color: #0f172a;
+    background-color: rgba(255, 255, 255, 0.6);
+}
+
+.list-tab.active {
+    color: #0f172a;
+    background-color: #ffffff;
+    box-shadow: 0 0.125rem 0.4rem rgba(15, 23, 42, 0.12);
+}
+
+.readonly-note {
+    align-self: center;
+    font-size: 0.9rem;
+    font-style: italic;
+    color: #475569;
+    background-color: transparent;
+}

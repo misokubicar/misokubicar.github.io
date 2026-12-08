@@ -179,9 +179,14 @@
 <script id="template-articles" type="text/template">
     <article class="post-card">
         <header class="post-header">
-            <h1>Články zo servera</h1>
+            <h1>{{listTitle}}</h1>
             <p class="pagination-info">Strana {{currentPage}} z {{totalPages}} (celkom {{totalCount}} článkov)</p>
         </header>
+
+        <nav class="list-tabs" aria-label="Výber zoznamu článkov">
+            <a href="#articles" class="{{mineTabClass}}" aria-current="{{mineCurrent}}">Moje články</a>
+            <a href="#allArticles" class="{{allTabClass}}" aria-current="{{allCurrent}}">Všetky na serveri</a>
+        </nav>
 
         <div class="articles-list">
             {{#articles}}
@@ -203,7 +208,7 @@
             </section>
             {{/articles}}
             {{^articles}}
-            <p class="opinion-empty">Zatiaľ tu nie sú žiadne články. <a href="{{insertLink}}">Pridajte prvý článok!</a></p>
+            <p class="opinion-empty">Zatiaľ tu nie sú žiadne vaše články. <a href="{{insertLink}}">Pridajte prvý článok!</a> Články ostatných nájdete v záložke <a href="#allArticles">Všetky na serveri</a>.</p>
             {{/articles}}
         </div>
 
@@ -368,8 +373,13 @@
 
         <nav class="article-actions" aria-label="Akcie s článkom">
             <a href="{{backLink}}" class="btn btn-nav">&laquo; Back</a>
+            {{#isMine}}
             <a href="{{editLink}}" class="btn btn-nav">Edit</a>
             <a href="{{deleteLink}}" class="btn btn-danger">Delete</a>
+            {{/isMine}}
+            {{^isMine}}
+            <span class="readonly-note">Článok iného autora, len na čítanie.</span>
+            {{/isMine}}
         </nav>
 
         <section class="comments-section" aria-label="Komentáre">

@@ -12,7 +12,8 @@ const artFrmHandler = new ArticleFormsHandler(urlBase, blogTag);
 
 /*
  * Trasy (parametre sú oddelené "/"):
- *  #articles/{offset}/{totalCount}                              - stránkovaný zoznam článkov
+ *  #articles/{offset}/{totalCount}                              - stránkovaný zoznam MOJICH článkov (s tagom blogu)
+ *  #allArticles/{offset}/{totalCount}                           - všetky články na serveri (cudzie len na čítanie)
  *  #article/{id}/{offset}/{totalCount}/{offsetKomentárov}       - článok + stránkované komentáre
  *  #artEdit/{id}/{offset}/{totalCount}                          - editácia článku
  *  #artDelete/{id}/{offset}/{totalCount}                        - vymazanie článku
@@ -31,7 +32,15 @@ export default [
     {
         hash: "articles",
         target: "router-view",
-        getTemplate: fetchAndDisplayArticles
+        getTemplate: (targetElm, offset, totalCount) =>
+            fetchAndDisplayArticles(targetElm, offset, totalCount, "articles")
+    },
+    {
+        hash: "allArticles",
+        navHash: "articles",
+        target: "router-view",
+        getTemplate: (targetElm, offset, totalCount) =>
+            fetchAndDisplayArticles(targetElm, offset, totalCount, "allArticles")
     },
     {
         hash: "article",
@@ -123,6 +132,9 @@ function createHtml4opinions(targetElm) {
 
 /* ---------- Zoznam článkov ---------- */
 
+// z ktorého zoznamu (moje / všetky) používateľ prišiel na detail -> kam vedie "Back"
+let lastListRoute = "articles";
+
 /**
  * Do každého článku v zozname doplní odkaz na jeho detail (trasa article).
  */
@@ -161,13 +173,17 @@ function fetchArticleContents(articles, onAllDone) {
     });
 }
 
-function fetchAndDisplayArticles(targetElm, offsetFromHash, totalCountFromHash) {
+function fetchAndDisplayArticles(targetElm, offsetFromHash, totalCountFromHash, listRoute = "articles") {
     const offset = toOffset(offsetFromHash);
     const myNavigation = navigationId; // neskorá odpoveď nesmie prepísať inú stránku
+    const onlyMine = listRoute === "articles";
+    lastListRoute = listRoute;
     showLoading(targetElm, "Načítavam články zo servera...");
 
-    // tag = vlastné kľúčové slovo -> zobrazia sa len články tohto blogu
-    const url = `${urlBase}/article?tag=${encodeURIComponent(blogTag)}&offset=${offset}&max=${articlesPerPage}`;
+    // tag = vlastné kľúčové slovo -> zobrazia sa len články tohto blogu;
+    // v zozname "Všetky na serveri" sa filter nepoužije
+    const tagFilter = onlyMine ? `tag=${encodeURIComponent(blogTag)}&` : "";
+    const url = `${urlBase}/article?${tagFilter}offset=${offset}&max=${articlesPerPage}`;
 
     sendAjax("GET", url, undefined,
         responseJSON => {
@@ -183,21 +199,27 @@ function fetchAndDisplayArticles(targetElm, offsetFromHash, totalCountFromHash) 
             // stránka mimo rozsahu (napr. po vymazaní posledného článku na stránke) -> posledná stránka
             if (responseJSON.articles.length === 0 && currentOffset > 0 && totalCount > 0) {
                 const lastOffset = Math.floor((totalCount - 1) / articlesPerPage) * articlesPerPage;
-                window.location.replace(`#articles/${lastOffset}/${totalCount}`);
+                window.location.replace(`#${listRoute}/${lastOffset}/${totalCount}`);
                 return;
             }
 
             if (currentOffset > 0) {
-                responseJSON.prevLink = `#articles/${Math.max(0, currentOffset - articlesPerPage)}/${totalCount}`;
+                responseJSON.prevLink = `#${listRoute}/${Math.max(0, currentOffset - articlesPerPage)}/${totalCount}`;
             }
             if (currentOffset + articlesPerPage < totalCount) {
-                responseJSON.nextLink = `#articles/${currentOffset + articlesPerPage}/${totalCount}`;
+                responseJSON.nextLink = `#${listRoute}/${currentOffset + articlesPerPage}/${totalCount}`;
             }
 
             responseJSON.totalCount = totalCount;
             responseJSON.currentPage = Math.floor(currentOffset / articlesPerPage) + 1;
             responseJSON.totalPages = Math.max(1, Math.ceil(totalCount / articlesPerPage));
-            responseJSON.insertLink = `#artInsert/${currentOffset}/${totalCount}`;
+            responseJSON.insertLink = onlyMine ? `#artInsert/${currentOffset}/${totalCount}` : "#artInsert";
+            responseJSON.onlyMine = onlyMine;
+            responseJSON.listTitle = onlyMine ? "Moje články" : "Všetky články na serveri";
+            responseJSON.mineTabClass = onlyMine ? "list-tab active" : "list-tab";
+            responseJSON.allTabClass = onlyMine ? "list-tab" : "list-tab active";
+            responseJSON.mineCurrent = onlyMine ? "page" : "false";
+            responseJSON.allCurrent = onlyMine ? "false" : "page";
 
             addArtDetailLink2ResponseJson(responseJSON, currentOffset, totalCount);
 
@@ -256,6 +278,15 @@ function fetchAndProcessArticle(targetElm, artIdFromHash, offsetFromHash, totalC
             }
             // skryté kľúčové slovo blogu sa nezobrazuje ani needituje
             const visibleTags = (responseJSON.tags || []).filter(tag => tag !== blogTag);
+            // článok iného autora (bez tagu blogu) je len na čítanie
+            const isMine = (responseJSON.tags || []).includes(blogTag);
+            const backListRoute = isMine ? lastListRoute : "allArticles";
+
+            if (forEdit && !isMine) {
+                showToast("Tento článok nepatrí do tvojho blogu, preto ho nemôžeš upravovať.", "error");
+                window.location.replace(`#article/${artIdFromHash}/${offset}/${totalCount}`);
+                return;
+            }
 
             if (forEdit) {
                 const view = {
@@ -275,7 +306,8 @@ function fetchAndProcessArticle(targetElm, artIdFromHash, offsetFromHash, totalC
                     ...responseJSON,
                     tagsText: visibleTags.join(", "),
                     dateText: formatDate(responseJSON.dateCreated),
-                    backLink: `#articles/${offset}/${totalCount}`,
+                    backLink: `#${backListRoute}/${offset}/${totalCount}`,
+                    isMine: isMine,
                     editLink: `#artEdit/${responseJSON.id}/${offset}/${totalCount}`,
                     deleteLink: `#artDelete/${responseJSON.id}/${offset}/${totalCount}`
                 };
