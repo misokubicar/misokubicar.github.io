@@ -40,6 +40,8 @@
   header{display:flex;align-items:center;justify-content:space-between;margin:6px 2px 14px}
   header h1{font-size:20px;margin:0;letter-spacing:-.01em}
   header .date{color:var(--mute);font-size:14px}
+  header .by{display:block;color:var(--mute);font-size:12.5px;text-decoration:none;margin-top:1px}
+  header .by:active{color:var(--mint)}
   h2{font-size:12.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--mute);margin:24px 4px 8px;font-weight:600}
   .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px}
   .muted{color:var(--mute);font-size:13.5px}
@@ -249,7 +251,10 @@
 <body>
 <main>
   <header>
-    <h1>Dotácie TUKE</h1>
+    <div>
+      <h1>Dotácie TUKE</h1>
+      <a class="by" href="https://misokubicar.github.io/" target="_blank" rel="noopener">autor: Michal Kubičár</a>
+    </div>
     <span class="date" id="todayLbl"></span>
   </header>
 
