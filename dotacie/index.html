@@ -1,0 +1,840 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c110e">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Koľko ešte minúť do dotácie na stravu na TUKE a koľko sa vráti. Neoficiálna pomôcka, dáta len v telefóne.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Dotácie">
+<meta property="og:title" content="Dotácie TUKE – koľko ešte do dotácie">
+<meta property="og:description" content="Zapíš nákup v jedálni a hneď vidíš, koľko ostáva do ďalšej dotácie 2,40 € a koľko sa ti vráti.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://misokubicar.github.io/dotacie/">
+<meta property="og:image" content="https://misokubicar.github.io/dotacie/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://misokubicar.github.io/dotacie/">
+<title>Dotácie TUKE</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root{
+    --bg:#0c110e; --card:#141b17; --card2:#101612; --line:#222d27; --text:#e8efe9; --mute:#8b9c93; --mute2:#5d6d64;
+    --mint:#3ddc84; --mint-d:#1d5c3a; --mint-ink:#05200f; --amber:#ffb547; --red:#ff6b6b;
+    --r:20px; --ease:cubic-bezier(.2,.8,.2,1);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);
+    font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+    -webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%;overscroll-behavior-y:none}
+  body{min-height:100dvh}
+  .num{font-variant-numeric:tabular-nums}
+  main{max-width:520px;margin:0 auto;padding:calc(10px + env(safe-area-inset-top)) 16px calc(96px + env(safe-area-inset-bottom))}
+  header{display:flex;align-items:center;justify-content:space-between;margin:6px 2px 14px}
+  header h1{font-size:20px;margin:0;letter-spacing:-.01em}
+  header .date{color:var(--mute);font-size:14px}
+  h2{font-size:12.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--mute);margin:24px 4px 8px;font-weight:600}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px}
+  .muted{color:var(--mute);font-size:13.5px}
+  .ok{color:var(--mint)} .warn{color:var(--amber)} .bad{color:var(--red)}
+  [hidden]{display:none !important}
+  .tab{animation:fade .25s var(--ease)}
+  @keyframes fade{from{opacity:.6;transform:translateY(4px)}to{opacity:1;transform:none}}
+
+  /* ---- hero ---- */
+  .hero{display:flex;flex-direction:column;align-items:center;padding:20px 16px 16px}
+  .ring{position:relative;width:236px;height:236px}
+  .ring svg{width:100%;height:100%;transform:rotate(-90deg)}
+  .ring .trk{stroke:var(--line)}
+  .ring .prg{stroke:var(--mint);transition:stroke-dashoffset .6s var(--ease),stroke .3s}
+  .ring.full .prg{stroke:var(--mint)}
+  .ring .in{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+  .ring .lbl{color:var(--mute);font-size:14px}
+  .ring .big{font-size:46px;font-weight:750;letter-spacing:-.03em;line-height:1.1}
+  .ring .sub{color:var(--mute);font-size:13px}
+  .dots{display:flex;gap:7px;margin:14px 0 4px}
+  .dots i{width:12px;height:12px;border-radius:50%;background:var(--line);transition:background .3s,transform .3s var(--ease)}
+  .dots i.on{background:var(--mint);transform:scale(1.08)}
+  .dots i.cap{background:transparent;box-shadow:inset 0 0 0 2px var(--amber)}
+  .dotlbl{font-size:12.5px;color:var(--mute)}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+  .stat{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:10px 10px 9px}
+  .stat b{display:block;font-size:18px;letter-spacing:-.01em}
+  .stat span{color:var(--mute);font-size:12px}
+  .hint{margin:12px 2px 0;font-size:14.5px;color:var(--mute)}
+  .hint b{color:var(--text)}
+
+  /* ---- add ---- */
+  form.add{display:flex;gap:8px}
+  .amtwrap{flex:1;position:relative;min-width:0}
+  .amtwrap span{position:absolute;right:14px;top:50%;transform:translateY(-50%);color:var(--mute);font-size:22px;pointer-events:none}
+  input,select{background:var(--card2);border:1px solid var(--line);color:var(--text);border-radius:14px;
+    padding:12px;font:inherit;min-width:0;width:100%}
+  input:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+  input:focus{border-color:var(--mint-d)}
+  #amt{font-size:26px;font-weight:650;padding:12px 40px 12px 14px;height:60px}
+  button{font:inherit;border:0;border-radius:14px;padding:12px 16px;cursor:pointer;background:#1f2a24;color:var(--text);
+    transition:transform .12s var(--ease),background .2s}
+  button:active{transform:scale(.96)}
+  button.primary{background:var(--mint);color:var(--mint-ink);font-weight:750;min-width:96px;height:60px;font-size:17px}
+  .chips{display:flex;gap:8px;margin-top:10px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+  .chips::-webkit-scrollbar{display:none}
+  .chips button{padding:9px 14px;font-size:15px;background:var(--card2);border:1px solid var(--line);white-space:nowrap;flex:none}
+  details.more{margin-top:10px}
+  details.more summary{color:var(--mute);font-size:14px;cursor:pointer;list-style:none;padding:4px 2px;display:inline-flex;gap:6px;align-items:center}
+  details.more summary::-webkit-details-marker{display:none}
+  details.more summary::before{content:"›";display:inline-block;transition:transform .2s;font-size:18px;line-height:1}
+  details.more[open] summary::before{transform:rotate(90deg)}
+  .morebody{display:grid;gap:8px;margin-top:8px}
+  .rowx{display:flex;gap:8px;align-items:center}
+  .check{display:flex;align-items:center;gap:10px;color:var(--text);font-size:14.5px;background:var(--card2);border:1px solid var(--line);
+    border-radius:14px;padding:11px 12px;cursor:pointer}
+  .check input{width:20px;height:20px;accent-color:var(--mint);margin:0;flex:none}
+  .check small{color:var(--mute);display:block;font-size:12.5px}
+  .daychip{font-size:13px;color:var(--amber);margin-top:8px}
+  .daychip button{padding:4px 10px;font-size:13px;margin-left:6px}
+
+  /* ---- lists ---- */
+  ul.list{list-style:none;margin:0;padding:0}
+  ul.list li{display:flex;align-items:center;gap:10px;padding:11px 2px;border-bottom:1px solid var(--line)}
+  ul.list li:last-child{border-bottom:0}
+  ul.list .t{flex:1;min-width:0}
+  ul.list .t b{font-weight:650}
+  ul.list .t small{color:var(--mute);display:block;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  ul.list .x{background:none;color:var(--mute2);padding:8px 10px;font-size:17px}
+  .tag{font-size:11.5px;color:var(--amber);border:1px solid #5a4520;border-radius:99px;padding:1px 7px;margin-left:6px;font-weight:500;vertical-align:1px}
+  .empty{color:var(--mute);font-size:14px;text-align:center;padding:14px 6px}
+  details.day{border-bottom:1px solid var(--line)}
+  details.day:last-child{border-bottom:0}
+  details.day summary{list-style:none;display:flex;gap:10px;align-items:center;padding:12px 2px;cursor:pointer}
+  details.day summary::-webkit-details-marker{display:none}
+  details.day summary .d{flex:1;min-width:0}
+  details.day summary .d small{color:var(--mute);display:block;font-size:12.5px}
+  details.day ul{padding:0 0 6px 10px}
+  .pill{font-size:12.5px;padding:4px 9px;border-radius:99px;background:var(--card2);border:1px solid var(--line);color:var(--mute);white-space:nowrap}
+  .pill.g{color:var(--mint);border-color:var(--mint-d)}
+  .pill.a{color:var(--amber);border-color:#5a4520}
+
+  /* ---- month ---- */
+  .monthnav{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+  .monthnav button{width:44px;height:44px;padding:0;font-size:22px;background:var(--card2);border:1px solid var(--line)}
+  .monthnav b{font-size:17px;text-transform:capitalize}
+  .mbig{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+  .mbig b{font-size:34px;letter-spacing:-.02em}
+  .bar{height:10px;background:var(--card2);border-radius:99px;overflow:hidden;margin:12px 0 6px}
+  .bar i{display:block;height:100%;background:var(--mint);border-radius:99px;transition:width .6s var(--ease)}
+  .ticks{display:flex;justify-content:space-between;color:var(--mute);font-size:12.5px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+  .wdrow{display:flex;align-items:center;gap:8px;margin-top:14px}
+  .wdrow .muted{flex:1}
+  .stepper{display:flex;align-items:center;background:var(--card2);border:1px solid var(--line);border-radius:14px}
+  .stepper button{background:none;width:40px;height:42px;padding:0;font-size:20px}
+  .stepper output{min-width:30px;text-align:center;font-weight:650}
+
+  /* ---- info ---- */
+  .set{display:grid;grid-template-columns:1fr 104px;gap:10px 12px;align-items:center;font-size:14.5px}
+  .set input{padding:10px;text-align:right;font-size:16px}
+  .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .btns button{flex:1 1 140px;font-size:14.5px}
+  .btn-mint{background:var(--mint);color:var(--mint-ink);font-weight:700}
+  .rules{margin:0;padding-left:18px;font-size:14.5px;color:var(--mute)}
+  .rules li{margin:5px 0}
+  .rules b{color:var(--text)}
+  .src{font-size:12.5px;color:var(--mute);margin-top:12px;line-height:1.55}
+  .src a{color:var(--mute)}
+
+  /* ---- onboarding ---- */
+  .onb{border-color:var(--mint-d);background:linear-gradient(160deg,#16261d,var(--card) 60%);margin-bottom:14px}
+  .onb h3{margin:0 0 8px;font-size:17px}
+  .onb ol{margin:0 0 12px;padding-left:20px;color:var(--mute);font-size:14.5px}
+  .onb ol li{margin:4px 0}
+  .onb ol b{color:var(--text)}
+
+  .warnbox{border-color:#5a4520;background:#1d1a12;margin-bottom:14px;font-size:14.5px}
+  .warnbox b{color:var(--amber)}
+  .warnbox p{margin:6px 0 10px;color:var(--mute)}
+
+  /* ---- tabbar ---- */
+  nav.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:4;background:rgba(12,17,14,.86);
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);
+    padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
+  nav.tabbar .in{max-width:520px;margin:0 auto;display:grid;grid-template-columns:repeat(3,1fr)}
+  nav.tabbar button{background:none;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:12px;color:var(--mute);padding:6px 4px;border-radius:12px}
+  nav.tabbar button svg{width:24px;height:24px}
+  nav.tabbar button[aria-selected=true]{color:var(--mint)}
+
+  /* ---- toast ---- */
+  .toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translate(-50%,24px);opacity:0;pointer-events:none;
+    background:#24302a;border:1px solid #33433a;padding:10px 12px 10px 16px;border-radius:14px;transition:all .25s var(--ease);
+    font-size:14.5px;z-index:6;display:flex;white-space:nowrap;align-items:center;gap:12px;box-shadow:0 10px 30px rgba(0,0,0,.4);max-width:calc(100% - 32px)}
+  .toast.on{transform:translate(-50%,0);opacity:1;pointer-events:auto}
+  .toast button{padding:6px 12px;font-size:14px;background:var(--mint);color:var(--mint-ink);font-weight:700}
+
+  @media (prefers-reduced-motion:reduce){*{animation:none !important;transition:none !important}}
+  @media (min-width:700px){ main{padding-top:28px} }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Dotácie TUKE</h1>
+    <span class="date" id="todayLbl"></span>
+  </header>
+
+  <!-- ===================== DNES ===================== -->
+  <section class="tab" id="tab-dnes" role="tabpanel" aria-labelledby="t-dnes">
+    <div class="card warnbox" id="inAppWarn" hidden>
+      <b>Otvor odkaz v Chrome alebo Safari.</b>
+      <p>Si v prehliadači vnútri inej appky (Messenger, Instagram…). Tu sa appka nedá pridať na plochu a zapísané dáta sa môžu stratiť. Ťukni na ⋯ a zvoľ „Otvoriť v prehliadači“.</p>
+      <button type="button" id="copyLink">Skopírovať odkaz</button>
+    </div>
+    <div class="card onb" id="onb" hidden>
+      <h3>Ako to funguje</h3>
+      <ol>
+        <li>Po každom nákupe v jedálni, bistre či Libresse <b>zapíš sumu</b>.</li>
+        <li>Nákupy za deň sa sčítajú. Každých <b>4,20 €</b> = dotácia <b>2,40 €</b> späť na kartu, max 8 za deň.</li>
+        <li>Appka ukáže, <b>koľko ešte prikúpiť</b>, aby si dostal ďalšiu.</li>
+      </ol>
+      <p class="muted" id="installTip" style="margin:0 0 12px"></p>
+      <div class="btns" style="margin-top:0">
+        <button class="btn-mint" id="installBtn" hidden>Pridať na plochu</button>
+        <button id="onbOk">Rozumiem</button>
+      </div>
+    </div>
+
+    <div class="card hero">
+      <div class="ring" id="ring">
+        <svg viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="trk" cx="60" cy="60" r="52" fill="none" stroke-width="9"/>
+          <circle class="prg" id="ringPrg" cx="60" cy="60" r="52" fill="none" stroke-width="9" stroke-linecap="round"
+                  stroke-dasharray="326.73" stroke-dashoffset="326.73"/>
+        </svg>
+        <div class="in" aria-live="polite">
+          <div class="lbl" id="heroLbl">do dotácie ešte</div>
+          <div class="big num" id="heroBig">4,20 €</div>
+          <div class="sub num" id="heroSub"></div>
+        </div>
+      </div>
+      <div class="dots" id="dots" aria-hidden="true"></div>
+      <div class="dotlbl num" id="dotLbl"></div>
+      <div class="stats" style="width:100%">
+        <div class="stat"><b class="num" id="sSpent">0 €</b><span>minuté</span></div>
+        <div class="stat"><b class="num ok" id="sBack">0 €</b><span id="sBackLbl">vráti sa</span></div>
+        <div class="stat"><b class="num" id="sNet">0 €</b><span>reálne stojí</span></div>
+      </div>
+      <p class="hint" id="hint"></p>
+    </div>
+
+    <h2>Zapísať nákup</h2>
+    <div class="card">
+      <form class="add" id="addForm" autocomplete="off">
+        <div class="amtwrap">
+          <input id="amt" class="num" inputmode="decimal" enterkeyhint="done" placeholder="0,00" aria-label="Suma v eurách">
+          <span>€</span>
+        </div>
+        <button class="primary" type="submit">Pridať</button>
+      </form>
+      <div class="chips" id="chips" aria-label="Rýchle sumy"></div>
+      <div class="daychip" id="dayWarn" hidden></div>
+      <details class="more" id="more">
+        <summary>Iný deň, bez dotácie, poznámka</summary>
+        <div class="morebody">
+          <input type="date" id="date" aria-label="Dátum nákupu">
+          <label class="check"><input type="checkbox" id="noSub">
+            <span>Bez dotácie<small>obal, zálohovaná PET fľaša, tovar bez zelenej cenovky</small></span></label>
+          <input id="note" maxlength="60" placeholder="Poznámka (napr. Němcovej, obed)">
+        </div>
+      </details>
+    </div>
+
+    <h2 id="dayListH">Dnešné nákupy</h2>
+    <div class="card" style="padding-top:6px;padding-bottom:6px"><ul class="list" id="dayList"></ul></div>
+  </section>
+
+  <!-- ===================== MESIAC ===================== -->
+  <section class="tab" id="tab-mesiac" role="tabpanel" aria-labelledby="t-mesiac" hidden>
+    <div class="card">
+      <div class="monthnav">
+        <button id="mPrev" aria-label="Predchádzajúci mesiac">‹</button>
+        <b id="mLbl"></b>
+        <button id="mNext" aria-label="Ďalší mesiac">›</button>
+      </div>
+      <div class="muted">Dotácie spolu</div>
+      <div class="mbig"><b class="num ok" id="mBack">0 €</b><span class="muted num" id="mCapLbl"></span></div>
+      <div class="bar"><i id="mBar" style="width:0"></i></div>
+      <div class="ticks num"><span id="mUsedCnt"></span><span id="mLeftLbl"></span></div>
+      <div class="grid2">
+        <div class="stat"><b class="num" id="mSpent">0 €</b><span>minuté</span></div>
+        <div class="stat"><b class="num" id="mNet">0 €</b><span>reálne zaplatené</span></div>
+        <div class="stat"><b class="num" id="mDays">0</b><span>dní s dotáciou</span></div>
+        <div class="stat"><b class="num" id="mMissed">0 €</b><span>ušlo (chýbalo málo)</span></div>
+      </div>
+      <div class="wdrow">
+        <span class="muted">Pracovné dni<br><small id="wdNote"></small></span>
+        <div class="stepper">
+          <button id="wdMinus" aria-label="Menej pracovných dní">−</button>
+          <output id="wd" class="num">0</output>
+          <button id="wdPlus" aria-label="Viac pracovných dní">+</button>
+        </div>
+      </div>
+    </div>
+    <h2>História</h2>
+    <div class="card" id="history" style="padding-top:4px;padding-bottom:4px"></div>
+  </section>
+
+  <!-- ===================== INFO ===================== -->
+  <section class="tab" id="tab-info" role="tabpanel" aria-labelledby="t-info" hidden>
+    <h2 style="margin-top:4px">Pravidlá TUKE</h2>
+    <div class="card">
+      <ul class="rules">
+        <li>Nákupy za <b>celý deň</b> vo všetkých prevádzkach TUKE sa <b>sčítajú</b>.</li>
+        <li>Každých celých <b>4,20 €</b> = 1 dotácia <b>2,40 €</b>, maximum <b>8 za deň</b>.</li>
+        <li>Mesačný limit: <b>pracovné dni × 2 × 2,40 €</b>.</li>
+        <li>Dotácia sa pripíše <b>po polnoci</b>, pri údržbe do 48 h.</li>
+        <li>Na obaly a zálohované PET fľaše sa nevzťahuje. Z občerstvenia len tovar so <b>zelenou cenovkou</b>.</li>
+      </ul>
+      <p class="src">Zdroj: <a href="https://sdaj.tuke.sk/wp-content/uploads/2026/09/Dotacia-pre-studentov-1.pdf" target="_blank" rel="noopener">Dotácie pre študentov a doktorandov TUKE (ŠDaJ, PDF)</a></p>
+    </div>
+
+    <h2>Pošli kamarátom</h2>
+    <div class="card">
+      <p class="muted" style="margin:0 0 4px">Každý má svoje dáta len vo svojom telefóne. Nič sa nikam neposiela.</p>
+      <div class="btns"><button class="btn-mint" id="shareBtn">Zdieľať appku</button><button id="installBtn2" hidden>Pridať na plochu</button></div>
+      <p class="muted" id="installTip2" style="margin:10px 0 0"></p>
+    </div>
+
+    <h2>Záloha dát</h2>
+    <div class="card">
+      <p class="muted" style="margin:0">Pri výmene telefónu alebo vymazaní dát prehliadača sa história stratí. Raz za čas si sprav zálohu.</p>
+      <div class="btns">
+        <button id="exp">Exportovať</button>
+        <button id="impBtn">Importovať</button>
+        <input type="file" id="imp" accept="application/json,.json" hidden>
+      </div>
+    </div>
+
+    <h2>Ak TUKE zmení pravidlá</h2>
+    <div class="card">
+      <div class="set">
+        <label for="cThr">Hranica za 1 dotáciu (€)</label><input id="cThr" class="num" inputmode="decimal">
+        <label for="cSub">Výška 1 dotácie (€)</label><input id="cSub" class="num" inputmode="decimal">
+        <label for="cMaxDay">Max dotácií za deň</label><input id="cMaxDay" class="num" inputmode="numeric">
+        <label for="cPerWd">Dotácií na pracovný deň</label><input id="cPerWd" class="num" inputmode="numeric">
+      </div>
+      <div class="btns">
+        <button id="cSave">Uložiť</button>
+        <button id="cDefault">Pôvodné pravidlá</button>
+      </div>
+    </div>
+    <p class="src" style="text-align:center;margin:18px 8px">Neoficiálna študentská pomôcka, nie je to appka TUKE.<br>Je to orientačný výpočet, rozhoduje kreditný systém jedálne.</p>
+  </section>
+</main>
+
+<nav class="tabbar" role="tablist">
+  <div class="in">
+    <button id="t-dnes" role="tab" aria-selected="true" aria-controls="tab-dnes" data-tab="dnes">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5"/><path d="M12 8v4l2.5 1.5"/></svg>Dnes</button>
+    <button id="t-mesiac" role="tab" aria-selected="false" aria-controls="tab-mesiac" data-tab="mesiac">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>Mesiac</button>
+    <button id="t-info" role="tab" aria-selected="false" aria-controls="tab-info" data-tab="info">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r=".6" fill="currentColor"/></svg>Info</button>
+  </div>
+</nav>
+<div class="toast" id="toast" role="status"><span id="toastMsg"></span><button id="toastBtn" hidden></button></div>
+
+<script>
+(() => {
+  'use strict';
+  const KEY = 'tuke-dotacie-v1';
+  const DEFAULTS = { thr: 420, sub: 240, maxDay: 8, perWd: 2 }; // sumy v centoch
+  const DEFAULT_CHIPS = [120, 240, 300, 420];
+  const CIRC = 2 * Math.PI * 52;
+
+  // ================= dáta =================
+  const $ = id => document.getElementById(id);
+  let db; // načíta sa nižšie, po definícii pomocných funkcií
+  function load(){
+    try{
+      const d = JSON.parse(localStorage.getItem(KEY));
+      if (d && Array.isArray(d.items)) return sanitize(d);
+    }catch(e){}
+    return { items:[], cfg:{...DEFAULTS}, wd:{}, seen:false };
+  }
+  function save(){
+    try{ localStorage.setItem(KEY, JSON.stringify(db)); return true; }
+    catch(e){ alert('Nepodarilo sa uložiť dáta do telefónu (plné úložisko alebo súkromný režim).'); return false; }
+  }
+  function sanitize(d){
+    const posInt = v => Number.isInteger(v) && v > 0;
+    const cfg = {...DEFAULTS};
+    const LIM = { thr:100000, sub:100000, maxDay:12, perWd:12 };
+    if (d.cfg) for (const k of Object.keys(DEFAULTS)) if (posInt(d.cfg[k]) && d.cfg[k] <= LIM[k]) cfg[k] = d.cfg[k];
+    const validDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && ymd(new Date(s+'T12:00')) === s;
+    const wd = {};
+    if (d.wd && typeof d.wd === 'object') for (const [k,v] of Object.entries(d.wd))
+      if (/^\d{4}-\d{2}$/.test(k) && Number.isInteger(v) && v >= 0 && v <= 31) wd[k] = v;
+    const seen = new Set();
+    const items = d.items
+      .filter(x => x && Number.isInteger(x.c) && x.c > 0 && x.c <= 100000 && validDate(x.date))
+      .map(x => {
+        let id = typeof x.id === 'string' && x.id && !seen.has(x.id) ? x.id : uid();
+        seen.add(id);
+        return { id, date:x.date, c:x.c, noSub:!!x.noSub, note: typeof x.note === 'string' ? x.note.slice(0,60) : '',
+                 t: Number.isFinite(x.t) ? x.t : Date.parse(x.date+'T12:00'), bd: !!x.bd || !Number.isFinite(x.t) };
+      });
+    return { items, cfg, wd, seen: !!d.seen || items.length > 0 };
+  }
+  function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
+
+  // ================= formáty =================
+  const eur = c => (c/100).toLocaleString('sk-SK',{minimumFractionDigits:2,maximumFractionDigits:2}) + ' €';
+  const pad = n => String(n).padStart(2,'0');
+  const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+  const ym = s => s.slice(0,7);
+  const todayStr = () => ymd(new Date());
+  const parseCents = s => {
+    if (s == null) return NaN;
+    s = String(s).replace(/[\s€]/g,'').replace(',', '.');
+    if (!/^(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(s)) return NaN;
+    return Math.round(parseFloat(s)*100);
+  };
+  const DAYN = ['nedeľa','pondelok','utorok','streda','štvrtok','piatok','sobota'];
+  const DAYS = ['ne','po','ut','st','št','pi','so'];
+  const MON = ['január','február','marec','apríl','máj','jún','júl','august','september','október','november','december'];
+  const dateOf = s => new Date(s+'T12:00');
+  const fmtDay = s => { const d = dateOf(s); return `${DAYS[d.getDay()]} ${d.getDate()}. ${d.getMonth()+1}.`; };
+  const fmtDayLong = s => { const d = dateOf(s); return `${DAYN[d.getDay()]} ${d.getDate()}. ${d.getMonth()+1}.`; };
+  const plural = (n, a, b, c) => n === 1 ? a : (n >= 2 && n <= 4 ? b : c);
+
+  // ================= pracovné dni =================
+  function easter(y){
+    const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),
+      g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,
+      m=Math.floor((a+11*h+22*l)/451),mo=Math.floor((h+l-7*m+114)/31),da=((h+l-7*m+114)%31)+1;
+    return new Date(y,mo-1,da,12);
+  }
+  function holidays(y){
+    // 1. 9. a 17. 11. už nie sú voľno. 8. 5. a 15. 9. boli v roku 2026 výnimočne pracovné dni (§ 4b zák. 241/1993).
+    const fixed = ['01-01','01-06','05-01','07-05','08-29','11-01','12-24','12-25','12-26'];
+    if (y !== 2026) fixed.push('05-08','09-15');
+    const set = new Set(fixed.map(x=>`${y}-${x}`));
+    const e = easter(y);
+    const gf = new Date(e); gf.setDate(e.getDate()-2);
+    const em = new Date(e); em.setDate(e.getDate()+1);
+    set.add(ymd(gf)); set.add(ymd(em));
+    return set;
+  }
+  function autoWorkdays(key){
+    const [y,m] = key.split('-').map(Number);
+    const hol = holidays(y);
+    let n = 0;
+    for (let d = new Date(y,m-1,1,12); d.getMonth() === m-1; d.setDate(d.getDate()+1)){
+      const w = d.getDay(); if (w !== 0 && w !== 6 && !hol.has(ymd(d))) n++;
+    }
+    return n;
+  }
+  const workdays = key => (db.wd[key] ?? autoWorkdays(key));
+
+  // ================= výpočet =================
+  function monthCalc(key){
+    const c = db.cfg;
+    const days = {};
+    for (const it of db.items){
+      if (ym(it.date) !== key) continue;
+      const d = days[it.date] ||= { date:it.date, spent:0, elig:0, items:[] };
+      d.spent += it.c; if (!it.noSub) d.elig += it.c; d.items.push(it);
+    }
+    const capCount = workdays(key) * c.perWd;
+    let used = 0, missed = 0, withSub = 0;
+    const list = Object.values(days).sort((a,b) => a.date.localeCompare(b.date));
+    for (const d of list){
+      d.raw = Math.min(c.maxDay, Math.floor(d.elig / c.thr));
+      d.count = Math.max(0, Math.min(d.raw, capCount - used));
+      d.capped = d.count < d.raw;
+      used += d.count;
+      d.back = d.count * c.sub;
+      d.net = d.spent - d.back;
+      if (d.count) withSub++;
+      // „ušlo“: deň skončil tesne pod hranicou (chýbalo ≤ 1 €) a limit ešte nebol vyčerpaný
+      const need = (d.raw + 1) * c.thr - d.elig;
+      if (d.date < todayStr() && d.raw < c.maxDay && !d.capped && used < capCount && d.elig > 0 && need <= 100) { d.missed = need; missed += c.sub; }
+      d.items.sort((a,b) => a.t - b.t);
+    }
+    const spent = list.reduce((s,d) => s + d.spent, 0);
+    return { key, days:list, byDate:Object.fromEntries(list.map(d => [d.date, d])), capCount, used,
+             back: used*c.sub, cap: capCount*c.sub, spent, net: spent - used*c.sub, missed, withSub };
+  }
+
+  db = load();
+
+  // ================= stav UI =================
+  let viewMonth = ym(todayStr());
+  let followToday = true;   // dátum nákupu sa sám posunie o polnoci
+  let lastToday = todayStr();
+  let tab = 'dnes';
+  const selDate = () => $('date').value || todayStr();
+
+  // ================= render: dnes =================
+  function renderToday(){
+    const c = db.cfg;
+    const date = selDate();
+    const isToday = date === todayStr();
+    $('todayLbl').textContent = fmtDayLong(todayStr());
+    const m = monthCalc(ym(date));
+    const d = m.byDate[date] || { spent:0, elig:0, raw:0, count:0, back:0, net:0, capped:false, items:[] };
+    const monthLeft = m.capCount - m.used;
+    const base = d.raw * c.thr;
+    const nextAt = (d.raw + 1) * c.thr;
+    const need = nextAt - d.elig;
+    const atMax = d.raw >= c.maxDay;
+    const blocked = !atMax && monthLeft <= 0; // ďalšiu už nedovolí mesačný limit
+
+    // kruh
+    const frac = atMax ? 1 : Math.min(1, (d.elig - base) / c.thr);
+    $('ringPrg').style.strokeDashoffset = String(CIRC * (1 - frac));
+    $('ringPrg').style.stroke = blocked ? 'var(--amber)' : '';
+    $('ringPrg').style.opacity = frac > 0 ? '1' : '0';
+    if (atMax){
+      $('heroLbl').textContent = 'denné maximum';
+      $('heroBig').textContent = `${d.count}×`;
+      $('heroSub').textContent = 'ďalšie nákupy už nepomôžu';
+    } else if (blocked){
+      $('heroLbl').textContent = 'mesačný limit';
+      $('heroBig').textContent = 'vyčerpaný';
+      $('heroBig').style.fontSize = '30px';
+      $('heroSub').textContent = 'ďalšie dotácie až budúci mesiac';
+    } else {
+      $('heroLbl').textContent = d.raw === 0 ? 'do dotácie ešte' : `do ${d.raw+1}. dotácie ešte`;
+      $('heroBig').textContent = eur(need);
+      $('heroSub').textContent = `${eur(d.elig)} z ${eur(nextAt)}`;
+    }
+    if (!blocked) $('heroBig').style.fontSize = '';
+
+    // bodky
+    const dots = $('dots'); dots.innerHTML = '';
+    for (let i = 0; i < c.maxDay && i < 12; i++){
+      const el = document.createElement('i');
+      if (i < d.count) el.className = 'on'; else if (i < d.raw) el.className = 'cap';
+      dots.appendChild(el);
+    }
+    $('dotLbl').textContent = `${d.count} z ${c.maxDay} ${plural(c.maxDay,'dotácie','dotácií','dotácií')} ${isToday ? 'dnes' : 'v tento deň'}` +
+      (d.capped ? ` · ${d.raw - d.count} nad limit` : '');
+
+    $('sSpent').textContent = eur(d.spent);
+    $('sBack').textContent = eur(d.back);
+    $('sBackLbl').textContent = isToday ? 'vráti sa' : 'vrátilo sa';
+    $('sNet').textContent = eur(d.net);
+
+    // tip
+    let h = '';
+    if (blocked){
+      h = d.count ? `Dnes ešte dostaneš ${eur(d.back)}, potom je limit tohto mesiaca vyčerpaný.`
+                  : `Limit ${eur(m.cap)} na tento mesiac je vyčerpaný. Ďalšie nákupy sa už nedotujú.`;
+    } else if (d.capped){
+      h = `<span class="warn">Narazil si na mesačný limit</span>, uplatní sa len ${d.count} z ${d.raw}.`;
+    } else if (atMax){
+      h = `Maximum na deň máš. Späť dostaneš <b>${eur(d.back)}</b>.`;
+    } else if (d.elig === 0){
+      h = `Nakúp aspoň za <b>${eur(c.thr)}</b> a po polnoci sa ti vráti <b>${eur(c.sub)}</b>. Sčítava sa celý deň vo všetkých prevádzkach TUKE.`;
+    } else if (d.raw === 0){
+      h = `Prikúp ešte za <b>${eur(need)}</b> a vráti sa <b>${eur(c.sub)}</b>. Inak dnes nedostaneš nič.`;
+    } else {
+      h = `Ďalších <b>${eur(c.sub)}</b> späť, ak dnes prikúpiš ešte za <b>${eur(need)}</b>.` +
+          (need <= c.sub ? ` <span class="ok">Ak to aj tak zješ, oplatí sa.</span>` : '');
+    }
+    if (!isToday) h = `<span class="warn">Zobrazený deň: ${fmtDayLong(date)}.</span> ` + h;
+    $('hint').innerHTML = h;
+
+    // upozornenie na iný deň
+    const dw = $('dayWarn');
+    if (!isToday){
+      dw.hidden = false;
+      dw.innerHTML = `Zapisuješ spätne: ${fmtDayLong(date)}<button type="button" id="backToday">Dnes</button>`;
+      $('backToday').onclick = () => setDate(todayStr());
+    } else dw.hidden = true;
+
+    // zoznam
+    $('dayListH').textContent = isToday ? 'Dnešné nákupy' : `Nákupy ${fmtDay(date)}`;
+    const ul = $('dayList'); ul.innerHTML = '';
+    if (!d.items.length) ul.innerHTML = '<li class="empty">Zatiaľ nič. Zapíš prvý nákup hore.</li>';
+    for (const it of [...d.items].reverse()) ul.appendChild(itemLi(it, true));
+  }
+
+  function itemLi(it, withTime){
+    const li = document.createElement('li');
+    li.innerHTML = `<div class="t"><b class="num"></b><small></small></div><button class="x" aria-label="Zmazať">✕</button>`;
+    li.querySelector('b').textContent = eur(it.c);
+    if (it.noSub){ const s = document.createElement('span'); s.className = 'tag'; s.textContent = 'bez dotácie'; li.querySelector('b').after(s); }
+    const time = withTime && !it.bd ? new Date(it.t).toLocaleTimeString('sk-SK',{hour:'2-digit',minute:'2-digit'}) : '';
+    li.querySelector('small').textContent = [time, it.note].filter(Boolean).join(' · ') || ' ';
+    li.querySelector('.x').onclick = () => del(it.id);
+    return li;
+  }
+
+  // ================= render: rýchle sumy =================
+  function renderChips(){
+    const freq = new Map();
+    for (const it of db.items.slice(-80)) if (!it.noSub) freq.set(it.c, (freq.get(it.c) || 0) + 1);
+    let top = [...freq.entries()].sort((a,b) => b[1]-a[1] || a[0]-b[0]).slice(0,6).map(x => x[0]);
+    for (const c of DEFAULT_CHIPS) if (top.length < 4 && !top.includes(c)) top.push(c);
+    top.sort((a,b) => a-b);
+    const box = $('chips'); box.innerHTML = '';
+    for (const c of top){
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'num';
+      b.textContent = '+ ' + eur(c); b.setAttribute('aria-label', 'Pridať ' + eur(c));
+      b.onclick = () => add(c);
+      box.appendChild(b);
+    }
+  }
+
+  // ================= render: mesiac =================
+  function renderMonth(){
+    const m = monthCalc(viewMonth);
+    const [y,mo] = viewMonth.split('-').map(Number);
+    $('mLbl').textContent = `${MON[mo-1]} ${y}`;
+    $('mBack').textContent = eur(m.back);
+    $('mCapLbl').textContent = `z ${eur(m.cap)}`;
+    $('mBar').style.width = (m.cap ? Math.min(100, m.back/m.cap*100) : 0) + '%';
+    $('mUsedCnt').textContent = `${m.used} / ${m.capCount} dotácií`;
+    const left = m.cap - m.back;
+    $('mLeftLbl').textContent = left > 0 ? `ostáva ${eur(left)}` : 'limit vyčerpaný';
+    $('mLeftLbl').className = left > 0 ? '' : 'bad';
+    $('mSpent').textContent = eur(m.spent);
+    $('mNet').textContent = eur(m.net);
+    $('mDays').textContent = m.withSub;
+    $('mMissed').textContent = eur(m.missed);
+    $('wd').textContent = workdays(viewMonth);
+    $('wdNote').textContent = db.wd[viewMonth] != null
+      ? `ručne (auto ${autoWorkdays(viewMonth)})` : 'automaticky, po–pi bez sviatkov';
+
+    const box = $('history');
+    const wasOpen = new Set([...box.querySelectorAll('details[open]')].map(x => x.dataset.date));
+    box.innerHTML = '';
+    if (!m.days.length){ box.innerHTML = '<div class="empty">V tomto mesiaci nič.</div>'; return; }
+    for (const d of [...m.days].reverse()){
+      const det = document.createElement('details'); det.className = 'day';
+      det.dataset.date = d.date; det.open = wasOpen.has(d.date);
+      det.innerHTML = `<summary><div class="d"><b></b><small class="num"></small></div><span class="pill num"></span></summary><ul class="list"></ul>`;
+      det.querySelector('b').textContent = fmtDay(d.date);
+      det.querySelector('small').textContent = `minuté ${eur(d.spent)} · reálne ${eur(d.net)}`;
+      const p = det.querySelector('.pill');
+      if (d.count){ p.textContent = `+${eur(d.back)}`; p.classList.add('g'); }
+      else if (d.raw){ p.textContent = 'nad limit'; p.classList.add('a'); }
+      else if (d.missed){ p.textContent = `chýbalo ${eur(d.missed)}`; p.classList.add('a'); }
+      else p.textContent = 'bez dotácie';
+      const ul = det.querySelector('ul');
+      for (const it of d.items) ul.appendChild(itemLi(it, true));
+      box.appendChild(det);
+    }
+  }
+
+  function renderCfg(){
+    const c = db.cfg;
+    $('cThr').value = (c.thr/100).toFixed(2).replace('.',',');
+    $('cSub').value = (c.sub/100).toFixed(2).replace('.',',');
+    $('cMaxDay').value = c.maxDay;
+    $('cPerWd').value = c.perWd;
+  }
+
+  function render(){ renderToday(); renderChips(); renderMonth(); }
+
+  // ================= toast =================
+  let toastTimer;
+  function toast(msg, actionLabel, action){
+    $('toastMsg').textContent = msg;
+    const b = $('toastBtn');
+    if (actionLabel){ b.hidden = false; b.textContent = actionLabel; b.onclick = () => { hideToast(); action(); }; }
+    else { b.hidden = true; b.onclick = null; }
+    $('toast').classList.add('on');
+    clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, actionLabel ? 5000 : 2000);
+  }
+  function hideToast(){
+    clearTimeout(toastTimer);
+    const b = $('toastBtn');
+    if (document.activeElement === b) b.blur();
+    b.onclick = null; b.hidden = true;
+    $('toast').classList.remove('on');
+  }
+  const buzz = ms => { try{ navigator.vibrate && navigator.vibrate(ms); }catch(e){} };
+
+  // ================= akcie =================
+  function setDate(s){
+    if (!s || s > todayStr()) s = todayStr(); // budúcnosť nie
+    $('date').value = s;
+    followToday = s === todayStr();
+    viewMonth = ym(s);
+    if (!followToday) $('more').open = true;
+    render();
+  }
+
+  function add(cents){
+    if (!(cents > 0) || cents > 100000){ toast('Zadaj sumu, napríklad 3,50'); $('amt').focus(); return; }
+    tick();
+    let date = selDate();
+    if (date > todayStr()){ setDate(todayStr()); date = todayStr(); }
+    const before = (monthCalc(ym(date)).byDate[date] || {count:0}).count;
+    const now = new Date();
+    const bd = date !== todayStr(); // zapísané spätne: skutočný čas nákupu nepoznáme
+    const t = bd ? dateOf(date).getTime() + (now.getTime() % 60000) : now.getTime();
+    const it = { id: uid(), date, c: cents, noSub: $('noSub').checked, note: $('note').value.trim().slice(0,60), t, bd };
+    db.items.push(it); db.seen = true;
+    if (!save()){ db.items.pop(); return; }
+    $('amt').value = ''; $('note').value = ''; $('noSub').checked = false;
+    $('amt').blur();
+    viewMonth = ym(date);
+    hideOnb();
+    render();
+    const after = monthCalc(ym(date)).byDate[date].count;
+    if (after > before){ buzz([15,60,25]); toast(`+${eur(cents)} · máš ${after}. dotáciu!`, 'Späť', () => undoAdd(it.id)); }
+    else { buzz(12); toast(`Pridané ${eur(cents)}`, 'Späť', () => undoAdd(it.id)); }
+  }
+  function undoAdd(id){
+    const i = db.items.findIndex(x => x.id === id); if (i < 0) return;
+    db.items.splice(i,1); save(); render();
+  }
+  function del(id){
+    const i = db.items.findIndex(x => x.id === id); if (i < 0) return;
+    const [it] = db.items.splice(i,1);
+    if (!save()){ db.items.splice(i,0,it); return; }
+    render(); buzz(10);
+    toast(`Zmazané ${eur(it.c)}`, 'Vrátiť', () => {
+      if (db.items.some(x => x.id === it.id)) return;
+      db.items.push(it); save(); render();
+    });
+  }
+
+  // ================= udalosti =================
+  $('addForm').addEventListener('submit', e => { e.preventDefault(); add(parseCents($('amt').value)); });
+  $('date').value = todayStr();
+  $('date').max = todayStr();
+  $('date').addEventListener('change', () => setDate($('date').value || todayStr()));
+
+  const shiftMonth = k => { const [y,m] = viewMonth.split('-').map(Number); const d = new Date(y, m-1+k, 1); viewMonth = `${d.getFullYear()}-${pad(d.getMonth()+1)}`; renderMonth(); };
+  $('mPrev').onclick = () => shiftMonth(-1);
+  $('mNext').onclick = () => shiftMonth(1);
+  const setWd = n => {
+    n = Math.max(0, Math.min(31, n));
+    if (n === autoWorkdays(viewMonth)) delete db.wd[viewMonth]; else db.wd[viewMonth] = n;
+    save(); render();
+  };
+  $('wdMinus').onclick = () => setWd(workdays(viewMonth) - 1);
+  $('wdPlus').onclick = () => setWd(workdays(viewMonth) + 1);
+
+  // záložky
+  function showTab(name){
+    tab = name;
+    for (const b of document.querySelectorAll('nav.tabbar button')){
+      const on = b.dataset.tab === name;
+      b.setAttribute('aria-selected', on);
+      $('tab-' + b.dataset.tab).hidden = !on;
+    }
+    if (name === 'mesiac') renderMonth();
+    window.scrollTo(0,0);
+  }
+  for (const b of document.querySelectorAll('nav.tabbar button')) b.onclick = () => showTab(b.dataset.tab);
+
+  // pravidlá
+  $('cSave').onclick = () => {
+    const thr = parseCents($('cThr').value), sub = parseCents($('cSub').value),
+          md = parseInt($('cMaxDay').value,10), pw = parseInt($('cPerWd').value,10);
+    if (!(thr > 0) || !(sub > 0) || !(md > 0 && md <= 12) || !(pw > 0 && pw <= 12)){ toast('Skontroluj hodnoty'); renderCfg(); return; }
+    db.cfg = { thr, sub, maxDay:md, perWd:pw }; save(); render(); renderCfg(); toast('Pravidlá uložené');
+  };
+  $('cDefault').onclick = () => { db.cfg = {...DEFAULTS}; save(); render(); renderCfg(); toast('Pôvodné pravidlá TUKE'); };
+
+  // záloha
+  $('exp').onclick = async () => {
+    const name = `dotacie-zaloha-${todayStr()}.json`;
+    const json = JSON.stringify({ app:'tuke-dotacie', v:1, ...db }, null, 1);
+    try{
+      const file = new File([json], name, { type:'application/json' });
+      if (navigator.canShare && navigator.canShare({ files:[file] })){ await navigator.share({ files:[file], title:name }); return; }
+    }catch(e){ if (e && e.name === 'AbortError') return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([json], { type:'application/json' }));
+    a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  };
+  $('impBtn').onclick = () => $('imp').click();
+  $('imp').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    try{
+      const d = JSON.parse(await f.text());
+      if (!d || !Array.isArray(d.items)) throw 0;
+      const clean = sanitize(d);
+      if (!confirm(`Nahradiť aktuálne dáta (${db.items.length} nákupov) zálohou (${clean.items.length} nákupov)?`)) return;
+      db = clean; save(); render(); renderCfg(); toast('Záloha načítaná');
+    }catch(err){ toast('Toto nie je platná záloha'); }
+  };
+
+  // zdieľanie
+  const appUrl = () => location.href.split('#')[0].split('?')[0];
+  $('shareBtn').onclick = async () => {
+    const data = { title:'Dotácie TUKE', text:'Appka na dotácie v jedálni TUKE: koľko ešte do dotácie a koľko sa vráti.', url: appUrl() };
+    try{ if (navigator.share){ await navigator.share(data); return; } }catch(e){ if (e && e.name === 'AbortError') return; }
+    try{ await navigator.clipboard.writeText(data.url); toast('Odkaz skopírovaný'); }
+    catch(e){ prompt('Skopíruj odkaz:', data.url); }
+  };
+
+  // inštalácia
+  const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  // odkaz otvorený v Messengeri/Instagrame a pod.: nedá sa inštalovať, dáta sú oddelené
+  const inApp = /FBAN|FBAV|FB_IAB|Instagram|Messenger|MessengerLite|Snapchat|TikTok|musical_ly|Line\/|LinkedInApp|Twitter|; wv\)/i.test(navigator.userAgent);
+  let deferredPrompt = null;
+  function updateInstallUI(){
+    const tip = isStandalone() ? '' :
+      installed ? 'Appka je na ploche. Otvor ju odtiaľ, tam sú tvoje dáta.' :
+      inApp ? '' :
+      deferredPrompt ? 'Pridaj si ju na plochu, nech je vždy po ruke.' :
+      isIOS ? 'Na iPhone: v Safari ťukni na Zdieľať a potom „Pridať na plochu“. Zapisuj až v appke z plochy, Safari a appka na ploche nemajú spoločné dáta.' :
+      'V menu prehliadača (⋮) zvoľ „Pridať na plochu“ alebo „Inštalovať aplikáciu“.';
+    $('inAppWarn').hidden = !inApp || isStandalone();
+    $('installTip').textContent = tip; $('installTip').hidden = !tip;
+    $('installTip2').textContent = tip; $('installTip2').hidden = !tip;
+    $('installBtn').hidden = $('installBtn2').hidden = !deferredPrompt || isStandalone();
+  }
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; updateInstallUI(); });
+  let installed = false;
+  window.addEventListener('appinstalled', () => { deferredPrompt = null; installed = true; updateInstallUI(); toast('Appka je na ploche'); });
+  const doInstall = async () => { if (!deferredPrompt) return; deferredPrompt.prompt(); try{ await deferredPrompt.userChoice; }catch(e){} deferredPrompt = null; updateInstallUI(); };
+  $('installBtn').onclick = doInstall; $('installBtn2').onclick = doInstall;
+  $('copyLink').onclick = async () => {
+    try{ await navigator.clipboard.writeText(appUrl()); toast('Odkaz skopírovaný, vlož ho do prehliadača'); }
+    catch(e){ prompt('Skopíruj odkaz:', appUrl()); }
+  };
+
+  // onboarding
+  function hideOnb(){ $('onb').hidden = true; }
+  $('onbOk').onclick = () => { db.seen = true; save(); hideOnb(); };
+  if (!db.seen) $('onb').hidden = false;
+
+  // polnoc / návrat do appky: posuň „dnes“
+  function tick(){
+    const t = todayStr();
+    if (t === lastToday) return;
+    lastToday = t;
+    $('date').max = t;
+    // nový deň: vždy späť na dnešok (spätné zapisovanie z včera sa neprenáša)
+    followToday = true; $('date').value = t; viewMonth = ym(t);
+    render();
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden){ tick(); render(); } });
+  setInterval(tick, 30000);
+
+  renderCfg(); render(); updateInstallUI();
+
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+})();
+</script>
+</body>
+</html>
