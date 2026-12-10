@@ -40,6 +40,8 @@
   header{display:flex;align-items:center;justify-content:space-between;margin:6px 2px 14px}
   header h1{font-size:20px;margin:0;letter-spacing:-.01em}
   header .date{color:var(--mute);font-size:14px}
+  header .hr{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+  .getapp{padding:6px 11px;font-size:13px;border-radius:99px;background:#12261a;border:1px solid var(--mint-d);color:var(--mint);font-weight:650;white-space:nowrap}
   header .by{display:block;color:var(--mute);font-size:12.5px;text-decoration:none;margin-top:1px}
   header .by:active{color:var(--mint)}
   h2{font-size:12.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--mute);margin:24px 4px 8px;font-weight:600}
@@ -123,8 +125,15 @@
   .shead{display:flex;justify-content:space-between;align-items:center}
   .shead b{font-size:16px}
   .ghost{background:none;color:var(--mute);padding:8px 10px;font-size:18px}
-  .amtd{text-align:center;font-size:54px;font-weight:750;letter-spacing:-.03em;line-height:1.1;margin:4px 0 2px}
+  .amtlbl{text-align:center;color:var(--mute);font-size:13.5px;margin-top:2px;cursor:pointer}
+  .amtlbl b{color:var(--text)}
+  .amtlbl.ob{color:var(--amber)}
+  .amtd{text-align:center;font-size:54px;font-weight:750;letter-spacing:-.03em;line-height:1.1;margin:0 0 2px;cursor:pointer}
   .amtd.zero{color:var(--mute2)}
+  .amtd.ob{color:var(--amber)}
+  .amtd.ob.zero{color:#7a6233}
+  .preview .exl{display:block;font-size:13px;margin-top:2px}
+  .opt.dep.act{border-color:var(--amber);box-shadow:0 0 0 1px var(--amber)}
   .preview{text-align:center;color:var(--mute);font-size:14px;min-height:21px;margin-bottom:12px}
   .preview b{color:var(--text)}
   .opts{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin-bottom:10px}
@@ -267,7 +276,10 @@
       <h1>Dotácie TUKE</h1>
       <a class="by" href="https://misokubicar.github.io/" target="_blank" rel="noopener">autor: Michal Kubičár</a>
     </div>
-    <span class="date" id="todayLbl"></span>
+    <div class="hr">
+      <span class="date" id="todayLbl"></span>
+      <button class="getapp" id="getApp" type="button" hidden>⤓ Stiahnuť appku</button>
+    </div>
   </header>
 
   <!-- ===================== DNES ===================== -->
@@ -277,12 +289,21 @@
       <p>Si v prehliadači vnútri inej appky (Messenger, Instagram…). Tu sa appka nedá pridať na plochu a zapísané dáta sa môžu stratiť. Ťukni na ⋯ a zvoľ „Otvoriť v prehliadači“.</p>
       <button type="button" id="copyLink">Skopírovať odkaz</button>
     </div>
+    <div class="card onb" id="instCard" hidden>
+      <h3>Stiahni si appku do mobilu</h3>
+      <ol id="instSteps"></ol>
+      <p class="muted" style="margin:0 0 12px">Potom ju otváraš z ikony na ploche ako bežnú appku. Funguje aj bez internetu a dáta ostávajú len v tvojom telefóne.</p>
+      <div class="btns" style="margin-top:0">
+        <button class="btn-mint" id="instGo" hidden>Inštalovať</button>
+        <button id="instClose">Zavrieť</button>
+      </div>
+    </div>
     <div class="card onb" id="onb" hidden>
       <h3>Ako to funguje</h3>
       <ol>
         <li>Po nákupe ťukni na <b>sumu</b> alebo na <b>＋</b>. Appka si zapamätá, čo kupuješ najčastejšie.</li>
         <li>Nákupy za deň sa sčítajú. Každých <b>4,20 €</b> = dotácia <b>2,40 €</b> späť na kartu, max 8 za deň.</li>
-        <li>Záloha 0,15 € za fľašu či plechovku sa do dotácie neráta, appka ju odpočíta.</li>
+        <li>Zálohu 0,15 € za fľašu a obal (napr. krabicu na pizzu) pridaj pri zápise. Do dotácie sa nerátajú, appka ich odpočíta.</li>
       </ol>
       <p class="muted" id="installTip" style="margin:0 0 12px"></p>
       <div class="btns" style="margin-top:0">
@@ -431,23 +452,28 @@
     <b id="sheetTitle">Zapísať nákup</b>
     <button class="ghost" id="closeSheet" type="button" aria-label="Zavrieť">✕</button>
   </div>
+  <div class="amtlbl" id="amtLbl">Zaplatil si spolu</div>
   <div class="amtd num" id="amtd" aria-live="polite">0,00&nbsp;€</div>
   <div class="preview" id="preview"></div>
   <div class="opts">
+    <span class="opt dep" id="depOpt">
+      <button type="button" id="depBtn" aria-label="Pridať zálohu 0,15 € za fľašu alebo plechovku">＋ záloha 0,15&nbsp;€</button>
+      <button type="button" id="depClr" class="clr" aria-label="Zrušiť zálohy" hidden>✕</button>
+    </span>
+    <span class="opt dep" id="obOpt">
+      <button type="button" id="obBtn" aria-label="Pridať obal bez dotácie, napríklad krabicu na pizzu">＋ obal</button>
+      <button type="button" id="obClr" class="clr" aria-label="Zrušiť obal" hidden>✕</button>
+    </span>
     <label class="opt" id="dateOpt">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
       <span id="dateLbl">Dnes</span>
       <input type="date" id="date" aria-label="Dátum nákupu">
     </label>
-    <span class="opt dep" id="depOpt">
-      <button type="button" id="depBtn" aria-label="Pridať zálohu 0,15 € za fľašu alebo plechovku">＋ záloha 0,15&nbsp;€</button>
-      <button type="button" id="depClr" class="clr" aria-label="Zrušiť zálohu" hidden>✕</button>
-    </span>
-    <label class="opt" id="noSubOpt"><input type="checkbox" id="noSub"><span>Bez dotácie</span></label>
+    <label class="opt" id="noSubOpt"><input type="checkbox" id="noSub"><span>Celé bez dotácie</span></label>
     <button class="opt" type="button" id="noteBtn">Poznámka</button>
   </div>
   <input id="note" maxlength="60" placeholder="Poznámka (napr. Němcovej, obed)" hidden>
-  <p class="muted nosubhelp" id="noSubHelp" hidden>Obal, zálohovaná PET fľaša alebo tovar bez zelenej cenovky. Zaráta sa do útraty, nie do dotácie.</p>
+  <p class="muted nosubhelp" id="noSubHelp" hidden>Tovar bez zelenej cenovky alebo nákup mimo dotácie. Zaráta sa do útraty, nie do dotácie.</p>
   <div class="keys" id="keys">
     <button type="button" data-k="1">1</button><button type="button" data-k="2">2</button><button type="button" data-k="3">3</button>
     <button type="button" data-k="4">4</button><button type="button" data-k="5">5</button><button type="button" data-k="6">6</button>
@@ -478,7 +504,7 @@
       const d = JSON.parse(localStorage.getItem(KEY));
       if (d && Array.isArray(d.items)) return sanitize(d);
     }catch(e){}
-    return { items:[], cfg:{...DEFAULTS}, wd:{}, seen:false };
+    return { items:[], cfg:{...DEFAULTS}, wd:{}, seen:false, ob:0 };
   }
   function save(){
     try{ localStorage.setItem(KEY, JSON.stringify(db)); return true; }
@@ -504,12 +530,14 @@
         return { id, date:x.date, c:x.c, ex, note: typeof x.note === 'string' ? x.note.slice(0,60) : '',
                  t: Number.isFinite(x.t) ? x.t : Date.parse(x.date+'T12:00'), bd: !!x.bd || !Number.isFinite(x.t) };
       });
-    return { items, cfg, wd, seen: !!d.seen || items.length > 0 };
+    // ob = naposledy zadaná cena obalu (centy), aby stačilo jedno ťuknutie
+    return { items, cfg, wd, seen: !!d.seen || items.length > 0, ob: posInt(d.ob) && d.ob <= 10000 ? d.ob : 0 };
   }
   function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
 
   // ================= formáty =================
   const eur = c => (c/100).toLocaleString('sk-SK',{minimumFractionDigits:2,maximumFractionDigits:2}) + ' €';
+  const centsStr = c => (c/100).toFixed(2).replace('.', ',');
   const pad = n => String(n).padStart(2,'0');
   const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
   const ym = s => s.slice(0,7);
@@ -743,7 +771,7 @@
     li.querySelector('b').textContent = eur(it.c);
     if (it.ex){
       const s = document.createElement('span'); s.className = 'tag';
-      s.textContent = it.ex >= it.c ? 'bez dotácie' : `záloha ${eur(it.ex)}`;
+      s.textContent = it.ex >= it.c ? 'bez dotácie' : `mimo dotácie ${eur(it.ex)}`;
       li.querySelector('b').after(s);
     }
     const time = withTime && !it.bd ? new Date(it.t).toLocaleTimeString('sk-SK',{hour:'2-digit',minute:'2-digit'}) : '';
@@ -767,8 +795,8 @@
     for (const [c, ex] of top){
       const b = document.createElement('button'); b.type = 'button'; b.className = 'num' + (ex ? ' dep' : '');
       b.textContent = '+ ' + eur(c);
-      if (ex){ const s = document.createElement('small'); s.textContent = 'so zálohou'; b.appendChild(s); }
-      b.setAttribute('aria-label', 'Pridať ' + eur(c) + (ex ? ', z toho záloha ' + eur(ex) : ''));
+      if (ex){ const s = document.createElement('small'); s.textContent = 'mimo ' + centsStr(ex); b.appendChild(s); }
+      b.setAttribute('aria-label', 'Pridať ' + eur(c) + (ex ? ', z toho mimo dotácie ' + eur(ex) : ''));
       b.onclick = () => { if (Date.now() - (renderChips._t || 0) < 450) return; renderChips._t = Date.now(); add(c, ex); };
       box.appendChild(b);
     }
@@ -895,12 +923,15 @@
   }
 
   // ================= panel: zapísať sumu =================
-  let sheetOpen = false, buf = '', deps = 0, pendingBack = 0, pushed = false;
-  const bufCents = () => { const v = parseCents(buf); return Number.isFinite(v) ? v : 0; };
+  // buf = zaplatené spolu, ob = cena obalu; act = ktoré pole práve píše klávesnica
+  let sheetOpen = false, buf = '', deps = 0, ob = '', act = 'amt', obFresh = false, pendingBack = 0, pushed = false;
+  const toCents = s => { const v = parseCents(s); return Number.isFinite(v) ? v : 0; };
+  const bufCents = () => toCents(buf);
+  const obCents = () => toCents(ob);
 
   function openSheet(){
     if (sheetOpen) return;
-    sheetOpen = true; buf = ''; deps = 0;
+    sheetOpen = true; buf = ''; deps = 0; ob = ''; act = 'amt'; obFresh = false;
     $('noSub').checked = false; $('note').value = ''; $('note').hidden = true; $('noteBtn').classList.remove('on');
     const s = $('sheet');
     s.hidden = false; s.removeAttribute('inert'); s.setAttribute('aria-hidden','false');
@@ -937,49 +968,70 @@
   });
 
   function press(k){
-    if (k === 'del') buf = buf.slice(0, -1);
-    else if (k === ','){ if (!buf.includes(',')) buf = (buf || '0') + ','; }
+    const isOb = act === 'ob';
+    let s = isOb ? ob : buf;
+    if (isOb && obFresh){ obFresh = false; s = ''; if (k === 'del'){ ob = ''; renderSheet(); return; } } // predvyplnenú cenu obalu prvé ťuknutie prepíše
+    if (k === 'del') s = s.slice(0, -1);
+    else if (k === ','){ if (!s.includes(',')) s = (s || '0') + ','; }
     else if (/^\d$/.test(k)){
-      if (buf.includes(',')){ if (buf.split(',')[1].length >= 2) return; }
-      else { if (buf === '0') buf = ''; if (buf.length >= 3) return; }
-      buf += k;
+      if (s.includes(',')){ if (s.split(',')[1].length >= 2) return; }
+      else { if (s === '0') s = ''; if (s.length >= 3) return; }
+      s += k;
     }
+    if (isOb) ob = s; else buf = s;
     renderSheet();
+  }
+
+  // čo z nákupu nejde do dotácie: celé, alebo zálohy + obal
+  function sheetVals(){
+    const total = bufCents(), dep = deps * DEP, obc = obCents(), noSub = $('noSub').checked;
+    const ex = noSub ? total : dep + obc;
+    return { total, dep, obc, noSub, ex, over: !noSub && total > 0 && ex > total };
   }
 
   function renderSheet(){
     const c = db.cfg;
-    const amt = bufCents();
-    const dep = deps * DEP;
-    const noSub = $('noSub').checked;
-    const total = amt + dep;
-    // suma
-    const el = $('amtd');
-    el.textContent = buf ? (buf + ' €') : eur(0);
-    el.classList.toggle('zero', !amt);
+    const { total, dep, obc, noSub, ex, over } = sheetVals();
+    const isOb = act === 'ob';
+    // suma (alebo cena obalu, keď sa píše obal)
+    const lbl = $('amtLbl'), el = $('amtd');
+    lbl.innerHTML = isOb ? `Cena obalu · nákup spolu <b>${eur(total)}</b>` : 'Zaplatil si spolu';
+    lbl.classList.toggle('ob', isOb);
+    const s = isOb ? ob : buf;
+    el.textContent = s ? (s + ' €') : eur(0);
+    el.classList.toggle('zero', !(isOb ? obc : total));
+    el.classList.toggle('ob', isOb);
     // dátum
     const date = selDate(), isToday = date === todayStr();
     $('dateLbl').textContent = isToday ? 'Dnes' : fmtDay(date);
     $('dateOpt').classList.toggle('on', !isToday);
-    // záloha
-    $('depBtn').textContent = deps ? `záloha ${deps}× ${eur(dep)}` : '＋ záloha 0,15 €';
+    // záloha a obal
+    $('depBtn').textContent = deps ? `＋ záloha ${deps}×` : '＋ záloha 0,15 €';
     $('depOpt').classList.toggle('on', deps > 0);
     $('depClr').hidden = !deps;
+    $('obBtn').textContent = isOb ? `obal ${eur(obc)} ✎` : (obc ? `obal ${eur(obc)}` : '＋ obal');
+    $('obOpt').classList.toggle('on', obc > 0 || isOb);
+    $('obOpt').classList.toggle('act', isOb);
+    $('obBtn').setAttribute('aria-pressed', isOb);
+    $('obClr').hidden = !(obc || isOb);
     $('noSubHelp').hidden = !noSub;
     // náhľad
     const m = monthCalc(ym(date));
     const d = m.byDate[date] || emptyDay();
     const monthLeft = m.capCount - m.used;
-    const elig = d.elig + (noSub ? 0 : amt);
+    const elig = d.elig + (noSub || over ? 0 : total - ex);
     const raw = Math.min(c.maxDay, Math.floor(elig / c.thr));
     const cnt = Math.min(raw, d.count + Math.max(0, monthLeft));
     let p = '';
     if (!total){
-      p = d.raw >= c.maxDay ? 'Dnes máš denné maximum.' : `Do dotácie ešte <b>${eur((d.raw+1)*c.thr - d.elig)}</b>`;
+      p = isOb ? 'Najprv zadaj, koľko si zaplatil spolu (ťukni hore).'
+        : d.raw >= c.maxDay ? 'Dnes máš denné maximum.' : `Do dotácie ešte <b>${eur((d.raw+1)*c.thr - d.elig)}</b>`;
     } else if (noSub){
       p = 'Zaráta sa do útraty, nie do dotácie.';
+    } else if (over){
+      p = `<span class="warn">Záloha a obal (${eur(ex)}) sú viac, ako si zaplatil.</span>`;
     } else if (cnt > d.count){
-      const gain = (cnt - d.count) * c.sub, net = amt - gain;
+      const gain = (cnt - d.count) * c.sub, net = total - gain;
       p = `<span class="ok">✓ ${cnt}. dotácia: +${eur(gain)} späť</span> · ` + (net <= 0 ? '<b>reálne zadarmo</b>' : `reálne <b>${eur(net)}</b>`);
     } else if (raw >= c.maxDay){
       p = 'Denné maximum, ďalšia dotácia už nebude.';
@@ -988,18 +1040,26 @@
     } else {
       p = `Potom do dotácie ešte <b>${eur((raw+1)*c.thr - elig)}</b>`;
     }
-    if (total && dep && !noSub) p += ` · zaplatíš <b>${eur(total)}</b>`;
+    if (total && ex && !noSub && !over) p += `<span class="exl">do dotácie sa ráta <b>${eur(total - ex)}</b> · mimo dotácie ${eur(ex)}</span>`;
     $('preview').innerHTML = p;
     const btn = $('addBtn');
-    btn.disabled = !total;
+    btn.disabled = !total || over;
     btn.textContent = total ? `Pridať ${eur(total)}` : 'Zadaj sumu';
   }
 
   function submitSheet(){
-    const amt = bufCents(), dep = deps * DEP, total = amt + dep;
-    if (!total) return;
-    const ex = $('noSub').checked ? total : dep;
-    if (add(total, ex, $('note').value)) closeSheet();
+    const { total, obc, noSub, ex, over } = sheetVals();
+    if (!total || over) return;
+    const auto = noSub ? '' : [deps ? `${deps}× záloha` : '', obc ? `obal ${eur(obc)}` : ''].filter(Boolean).join(', ');
+    const user = $('note').value.trim();
+    const note = auto ? (user ? user.slice(0, Math.max(0, 57 - auto.length)).trim() + ' · ' + auto : auto).slice(0, 60) : user;
+    if (obc && !noSub && obc <= 10000) db.ob = obc;
+    if (add(total, ex, note)) closeSheet();
+  }
+  function setAct(a){
+    act = a; obFresh = false;
+    if (a === 'ob' && db.ob && (!ob || ob === centsStr(db.ob))){ ob = centsStr(db.ob); obFresh = true; }
+    renderSheet();
   }
 
   $('keys').addEventListener('click', e => { const b = e.target.closest('button[data-k]'); if (b){ buzz(5); press(b.dataset.k); } });
@@ -1009,6 +1069,9 @@
   $('fab').onclick = openSheet;
   $('depBtn').onclick = () => { if (deps < 20){ deps++; buzz(5); renderSheet(); } };
   $('depClr').onclick = () => { deps = 0; renderSheet(); };
+  $('obBtn').onclick = () => { buzz(5); setAct(act === 'ob' ? 'amt' : 'ob'); };
+  $('obClr').onclick = () => { ob = ''; setAct('amt'); };
+  $('amtd').onclick = $('amtLbl').onclick = () => { if (act !== 'amt') setAct('amt'); };
   $('noSub').onchange = renderSheet;
   $('noteBtn').onclick = () => {
     const n = $('note'); n.hidden = !n.hidden; $('noteBtn').classList.toggle('on', !n.hidden);
@@ -1136,11 +1199,29 @@
     $('installTip').textContent = tip; $('installTip').hidden = !tip;
     $('installTip2').textContent = tip; $('installTip2').hidden = !tip;
     $('installBtn').hidden = $('installBtn2').hidden = !deferredPrompt || isStandalone();
+    $('getApp').hidden = isStandalone() || installed;
+    $('instGo').hidden = !deferredPrompt;
+    if (isStandalone() || installed) $('instCard').hidden = true;
   }
+  // tlačidlo „Stiahnuť appku“: Android rovno inštalačné okno, inak krátky návod pre daný telefón
+  const isAndroid = /android/i.test(navigator.userAgent);
+  function showInstall(){
+    if (deferredPrompt){ doInstall(); return; }
+    let steps;
+    if (inApp) steps = ['Ťukni na <b>⋯</b> a zvoľ <b>Otvoriť v prehliadači</b> (Chrome alebo Safari).', 'Tam ťukni znova na <b>⤓ Stiahnuť appku</b>.'];
+    else if (isIOS) steps = ['Ťukni na <b>Zdieľať</b> (štvorec so šípkou hore) dole alebo vedľa adresy.', 'Posuň nižšie a zvoľ <b>Pridať na plochu</b>.', 'Potvrď <b>Pridať</b>. Ikona Dotácie je na ploche.'];
+    else if (isAndroid) steps = ['V Chrome ťukni na <b>⋮</b> vpravo hore.', 'Zvoľ <b>Inštalovať aplikáciu</b> alebo <b>Pridať na plochu</b>.', 'Potvrď. Ikona Dotácie je na ploche.'];
+    else steps = ['Otvor <b>misokubicar.github.io/dotacie</b> v mobile (Chrome alebo Safari).', 'Ťukni tam na <b>⤓ Stiahnuť appku</b> a postupuj podľa návodu.', 'Na počítači ju nainštaluješ ikonou v paneli s adresou (Chrome, Edge).'];
+    $('instSteps').innerHTML = steps.map(s => `<li>${s}</li>`).join('');
+    $('instCard').hidden = false;
+    showTab('dnes');
+  }
+  $('getApp').onclick = showInstall;
+  $('instClose').onclick = () => { $('instCard').hidden = true; };
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; updateInstallUI(); });
   window.addEventListener('appinstalled', () => { deferredPrompt = null; installed = true; updateInstallUI(); toast('Appka je na ploche'); });
   const doInstall = async () => { if (!deferredPrompt) return; deferredPrompt.prompt(); try{ await deferredPrompt.userChoice; }catch(e){} deferredPrompt = null; updateInstallUI(); };
-  $('installBtn').onclick = doInstall; $('installBtn2').onclick = doInstall;
+  $('installBtn').onclick = doInstall; $('installBtn2').onclick = doInstall; $('instGo').onclick = doInstall;
   $('copyLink').onclick = async () => {
     try{ await navigator.clipboard.writeText(appUrl()); toast('Odkaz skopírovaný, vlož ho do prehliadača'); }
     catch(e){ prompt('Skopíruj odkaz:', appUrl()); }
