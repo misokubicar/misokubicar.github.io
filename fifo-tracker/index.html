@@ -19,14 +19,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=24" />
+  <link rel="stylesheet" href="styles.css?v=25" />
 
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js?sri=1" integrity="sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4" crossorigin="anonymous"></script>
-  <script defer src="i18n.js?v=24"></script>
-  <script defer src="instruments.js?v=24"></script>
-  <script defer src="engine.js?v=24"></script>
-  <script defer src="demo.js?v=24"></script>
-  <script defer src="app.js?v=24"></script>
+  <script defer src="i18n.js?v=25"></script>
+  <script defer src="instruments.js?v=25"></script>
+  <script defer src="engine.js?v=25"></script>
+  <script defer src="demo.js?v=25"></script>
+  <script defer src="app.js?v=25"></script>
 </head>
 <body>
   <header class="topbar">
@@ -723,6 +723,10 @@
             </label>
             <span class="help" id="avBenchWarn" data-i18n="av.benchBad" hidden></span>
           </div>
+          <label class="av-sold">
+            <input type="checkbox" id="avSold" data-change="av-sold" />
+            <span data-i18n="av.sold"></span>
+          </label>
           <details class="av-details">
             <summary data-i18n="av.symbols"></summary>
             <p class="help" data-i18n="av.symbolsHelp"></p>

@@ -52,7 +52,7 @@
     history: null,
     historySync: '',
     xtbSnapshots: {},
-    av: { map: {}, links: {}, series: {}, bad: {}, fail: {}, bench: 'VWCE.DEX' },
+    av: { map: {}, links: {}, series: {}, bad: {}, fail: {}, bench: 'VWCE.DEX', sold: false },
     removed: {},
     // healthPct: null = the rate of each tax year (E.healthRatePct); a number = set by hand, all years.
     settings: { divTaxRate: 7, healthPct: null, historyUrl: '', benchSymbol: 'ETR:VWCE' },
@@ -1070,7 +1070,7 @@
   // more days it needs (free key = 25 requests a day, a few go to refreshing today's prices).
   function avHistoryProgress() {
     if (!data.history || data.history.source !== 'av' || !avActive()) return null;
-    const tks = avTickers();
+    const tks = avTickers().filter((x) => x.open || data.av.sold);
     const has = (tk) => Boolean(data.av.links[tk] && data.av.series[data.av.links[tk].sym]);
     const have = tks.filter(({ tk }) => has(tk)).length;
     const pending = tks.filter(({ tk }) => !has(tk) && !data.av.bad[tk]).length;
@@ -1125,9 +1125,14 @@
 
     const miss = $('#perfMissing');
     const loading = avHistoryProgress();
+    // Sold positions are skipped on purpose unless their download is switched on.
+    const held = new Set(calc.positions.map((p) => p.ticker));
+    const soldOff = avActive() && !data.av.sold && data.history && data.history.source === 'av';
+    const missSold = soldOff ? tw.missing.filter((tk) => !held.has(tk)) : [];
+    const missHeld = tw.missing.filter((tk) => !missSold.includes(tk));
     const missText = loading
       ? t('perf.loading', { have: loading.have, all: loading.all, bench: loading.bench ? '' : t('perf.loadingBench'), days: loading.days })
-      : tw.missing.length ? t('perf.missing', { list: tw.missing.join(', ') }) : '';
+      : tw.missing.length ? [missHeld.length ? t('perf.missing', { list: missHeld.join(', ') }) : '', missSold.length ? t('perf.missingSold', { list: missSold.join(', ') }) : ''].filter(Boolean).join(' ') : '';
     miss.hidden = !missText;
     miss.textContent = missText;
 
@@ -1357,7 +1362,8 @@
   }
 
   function normalizeAv(av) {
-    const out = { map: {}, links: {}, series: {}, bad: {}, fail: {}, bench: 'VWCE.DEX' };
+    // sold: also download the history of sold positions (off = every request goes to what is held now).
+    const out = { map: {}, links: {}, series: {}, bad: {}, fail: {}, bench: 'VWCE.DEX', sold: false };
     if (!isPlainObject(av)) return out;
     const cur = (c) => (E.AV_CURRENCIES.includes(c) ? c : 'EUR');
     if (isPlainObject(av.map)) {
@@ -1393,6 +1399,7 @@
       }
     }
     if (typeof av.bench === 'string' && E.cleanAvSymbol(av.bench)) out.bench = E.cleanAvSymbol(av.bench);
+    out.sold = av.sold === true;
     return out;
   }
 
@@ -1607,6 +1614,7 @@
     const closedWork = [];
     const bySym = {};
     for (const { tk, open, lastTrade } of avTickers()) {
+      if (!open && !data.av.sold) continue;
       const link = data.av.links[tk];
       const s = link ? data.av.series[link.sym] : null;
       const bad = data.av.bad[tk];
@@ -1709,9 +1717,10 @@
           }
         }
         if (profiles.active !== profileAtStart) { stopReason = 'stopped'; break; }
+        // A title the run stopped on was not finished, so it still counts as waiting.
+        if (AV_HARD_STOP.includes(r.error)) { stopReason = r.error; break; }
         avState.done++;
         if (r.ok) changed++;
-        if (AV_HARD_STOP.includes(r.error)) { stopReason = r.error; break; }
         if (avState.external) { stopReason = 'stopped'; break; }
         if (r.ok) {
           if (!(await avApply())) { stopReason = 'stopped'; break; }
@@ -1748,10 +1757,11 @@
     renderPrices();
   }
 
-  function avStatusOf(tk) {
+  function avStatusOf(tk, open) {
     const l = data.av.links[tk];
     const s = l && data.av.series[l.sym];
     if (s) return { cls: 'ok', text: t('av.stOk', { d: fmtDate(s.pts[s.pts.length - 1][0]) }) };
+    if (!open && !data.av.sold) return { cls: '', text: t('av.stOff') };
     if (data.av.bad[tk]) return { cls: 'bad', text: t('av.stBad') };
     return { cls: '', text: t('av.stWait') };
   }
@@ -1772,6 +1782,7 @@
     $('#avClear').hidden = !has;
     const benchInput = $('#avBench');
     if (document.activeElement !== benchInput) benchInput.value = data.av.bench;
+    $('#avSold').checked = data.av.sold;
     $('#avBenchWarn').hidden = avState.benchBad !== data.av.bench;
     const tks = avTickers();
     const okCount = (list) => list.filter(({ tk }) => data.av.links[tk] && data.av.series[data.av.links[tk].sym]).length;
@@ -1779,7 +1790,7 @@
     const st = $('#avStatus');
     st.className = `status-line ${has ? 'on' : ''}`;
     st.textContent = has
-      ? t('av.status', { ok: okCount(tks), all: tks.length, open: okCount(openTks), openAll: openTks.length, used: avQuota().n, max: AV_DAILY })
+      ? t(data.av.sold ? 'av.status' : 'av.statusHeld', { ok: okCount(tks), all: tks.length, open: okCount(openTks), openAll: openTks.length, used: avQuota().n, max: AV_DAILY })
       : t('av.none');
     renderAvProgress();
     // Open positions first: those are the ones whose price matters today.
@@ -1790,13 +1801,15 @@
         const manual = data.av.map[tk];
         const sym = (manual && manual.sym) || (l && l.sym) || '';
         const cur = (manual && manual.cur) || (l && l.cur) || ((data.meta[tk] && data.meta[tk].currency) || 'EUR');
-        const s = avStatusOf(tk);
+        const s = avStatusOf(tk, open);
         const T = esc(tk);
+        // Sold and switched off: an edit would drop its downloaded history and never load it again.
+        const lock = open || data.av.sold ? '' : ' disabled';
         return `
           <tr>
             <td class="cell-head" data-label="${esc(t('col.ticker'))}"><span class="ticker">${T}</span>${open ? '' : `<span class="sub">${esc(t('av.closed'))}</span>`}</td>
-            <td data-label="${esc(t('av.colSymbol'))}"><input class="input input-sm mono upper" type="text" value="${esc(sym)}" placeholder="${esc(t('av.auto'))}" data-change="av-sym" data-ticker="${T}" aria-label="${esc(`${t('av.colSymbol')} ${tk}`)}" /></td>
-            <td data-label="${esc(t('prices.colCurrency'))}"><select class="input input-sm" data-change="av-cur" data-ticker="${T}" aria-label="${esc(`${t('prices.colCurrency')} ${tk}`)}">${E.AV_CURRENCIES.map((c) => `<option value="${c}"${cur === c ? ' selected' : ''}>${c}</option>`).join('')}</select></td>
+            <td data-label="${esc(t('av.colSymbol'))}"><input class="input input-sm mono upper" type="text" value="${esc(sym)}" placeholder="${esc(t('av.auto'))}" data-change="av-sym"${lock} data-ticker="${T}" aria-label="${esc(`${t('av.colSymbol')} ${tk}`)}" /></td>
+            <td data-label="${esc(t('prices.colCurrency'))}"><select class="input input-sm" data-change="av-cur"${lock} data-ticker="${T}" aria-label="${esc(`${t('prices.colCurrency')} ${tk}`)}">${E.AV_CURRENCIES.map((c) => `<option value="${c}"${cur === c ? ' selected' : ''}>${c}</option>`).join('')}</select></td>
             <td data-label="${esc(t('av.colStatus'))}"><span class="av-st ${s.cls}">${esc(s.text)}</span></td>
           </tr>`;
       }).join('')
@@ -3699,6 +3712,11 @@
         save();
       } else if (kind === 'av-sym' || kind === 'av-cur') {
         avSetSymbol(el.dataset.ticker, kind === 'av-sym' ? 'sym' : 'cur', el.value);
+      } else if (kind === 'av-sold') {
+        data.av.sold = el.checked;
+        save();
+        refresh();
+        if (el.checked) avSync(true);
       } else if (kind === 'av-bench') {
         avSetBench(el.value);
       } else if (kind === 'bench') {
