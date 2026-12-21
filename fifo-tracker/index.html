@@ -19,14 +19,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=27" />
+  <link rel="stylesheet" href="styles.css?v=28" />
 
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js?sri=1" integrity="sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4" crossorigin="anonymous"></script>
-  <script defer src="i18n.js?v=27"></script>
-  <script defer src="instruments.js?v=27"></script>
-  <script defer src="engine.js?v=27"></script>
-  <script defer src="demo.js?v=27"></script>
-  <script defer src="app.js?v=27"></script>
+  <script defer src="i18n.js?v=28"></script>
+  <script defer src="instruments.js?v=28"></script>
+  <script defer src="engine.js?v=28"></script>
+  <script defer src="demo.js?v=28"></script>
+  <script defer src="app.js?v=28"></script>
 </head>
 <body>
   <header class="topbar">
@@ -162,6 +162,7 @@
           </header>
           <div class="perf-period" id="ovPeriod"></div>
           <div class="chart chart-lg"><canvas id="chartOv"></canvas></div>
+          <p class="chart-tip" data-i18n="perf.selTip"></p>
           <div class="ov-no-history" id="ovNoHistory" hidden>
             <p class="muted" data-i18n="ov.noHistory"></p>
             <button type="button" class="btn btn-secondary btn-sm full-only own-only" data-action="goto-prices" data-i18n="perf.setupBtn"></button>
@@ -243,32 +244,36 @@
           </article>
         </div>
 
-        <div class="grid">
-          <article class="card span-7 fill">
-            <header class="card-head">
-              <div>
-                <h3 data-i18n="ov.allocation"></h3>
-                <p class="muted" data-i18n="ov.allocationSub"></p>
-              </div>
-            </header>
-            <div class="chart" id="allocWrap"><canvas id="chartAlloc"></canvas></div>
-          </article>
-
-          <article class="card span-5">
-            <h3 class="mini-title" data-i18n="ov.assetType"></h3>
-            <div id="typeSplit"></div>
-            <h3 class="mini-title spaced" data-i18n="ov.brokers"></h3>
-            <div id="brokerSplit"></div>
-            <h3 class="mini-title spaced" data-i18n="ov.taxTest"></h3>
-            <div id="taxSplit"></div>
-            <h3 class="mini-title spaced" data-i18n="ov.currency"></h3>
-            <div id="curSplit"></div>
-            <h3 class="mini-title spaced" data-i18n="ov.country"></h3>
-            <div id="countrySplit"></div>
-            <h3 class="mini-title spaced" data-i18n="ov.sector"></h3>
-            <div id="sectorSplit"></div>
-          </article>
-        </div>
+        <article class="card alloc-card">
+          <header class="card-head">
+            <div>
+              <h3 data-i18n="ov.allocation"></h3>
+              <p class="muted" data-i18n="ov.allocationSub"></p>
+            </div>
+            <div class="segmented" role="group" data-i18n-aria="ov.al.basis">
+              <button type="button" class="seg" data-action="alloc-basis" data-b="value" data-i18n="ov.al.byValue"></button>
+              <button type="button" class="seg" data-action="alloc-basis" data-b="cost" data-i18n="ov.al.byCost"></button>
+            </div>
+          </header>
+          <div class="alloc-tabs" role="group" data-i18n-aria="ov.allocation">
+            <button type="button" class="alloc-tab" data-action="alloc-dim" data-d="ticker" data-i18n="ov.al.ticker"></button>
+            <button type="button" class="alloc-tab" data-action="alloc-dim" data-d="sector" data-i18n="ov.al.sector"></button>
+            <button type="button" class="alloc-tab" data-action="alloc-dim" data-d="type" data-i18n="ov.al.type"></button>
+            <button type="button" class="alloc-tab" data-action="alloc-dim" data-d="ccy" data-i18n="ov.al.ccy"></button>
+            <button type="button" class="alloc-tab" data-action="alloc-dim" data-d="country" data-i18n="ov.al.country"></button>
+            <button type="button" class="alloc-tab" data-action="alloc-dim" data-d="broker" data-i18n="ov.brokers"></button>
+            <button type="button" class="alloc-tab" data-action="alloc-dim" data-d="tax" data-i18n="ov.taxTest"></button>
+          </div>
+          <div class="alloc-body">
+            <div class="alloc-donut">
+              <canvas id="chartAlloc"></canvas>
+              <div class="alloc-center" id="allocCenter" aria-hidden="true"></div>
+            </div>
+            <ul class="alloc-legend" id="allocLegend"></ul>
+          </div>
+          <div class="alloc-members" id="allocMembers"></div>
+          <p class="alloc-note" data-i18n="ov.al.note"></p>
+        </article>
 
         <div class="grid">
           <article class="card span-12 flush">
@@ -278,6 +283,7 @@
                 <p class="muted" id="posSub"></p>
               </div>
               <div class="filters">
+                <input class="input pos-search" type="search" id="posSearch" data-input="posSearch" data-i18n-ph="ov.posSearch" data-i18n-aria="ov.posSearch" autocomplete="off" />
                 <span class="pill" id="posCount"></span>
                 <select class="input" id="posType" data-input="posType" data-i18n-aria="type.label">
                 <option value="ALL" data-i18n="type.all"></option>
@@ -349,6 +355,7 @@
             </header>
             <div class="perf-period" id="perfPeriod"></div>
             <div class="chart chart-lg"><canvas id="chartTwr"></canvas></div>
+          <p class="chart-tip" data-i18n="perf.selTip"></p>
           </article>
           <div class="grid">
             <article class="card span-7">

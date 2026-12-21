@@ -81,13 +81,16 @@
     lang: 'sk',
     lotsSearch: '',
     expanded: new Set(),
-    // Open groups in the overview splits, e.g. 'sector:tech'.
-    splitOpen: new Set(),
+    // Composition card: view, basis (market value / money put in) and the open group ('sector:tech').
+    allocDim: 'ticker',
+    allocBasis: 'value',
+    allocOpen: '',
     // Open sale groups in the sales table (broker|ticker|date).
     saleOpen: new Set(),
     lotsBroker: 'ALL',
     lotsType: 'ALL',
     posType: 'ALL',
+    posSearch: '',
     tickType: 'ALL',
     taxYear: 'ALL',
     divYear: 'ALL',
@@ -888,6 +891,11 @@
   }
 
   function destroyChart(id) {
+    // A performance chart's mouse selection lives on the canvas: drop it with the chart.
+    const canvas = document.getElementById(id);
+    if (canvas && canvas.selOff) canvas.selOff();
+    const selBox = canvas && canvas.parentElement.nextElementSibling;
+    if (selBox && selBox.classList.contains('chart-sel')) selBox.remove();
     if (charts[id]) {
       charts[id].destroy();
       delete charts[id];
@@ -989,8 +997,7 @@
     renderOvPeriods(pts);
     renderOvTrades();
     renderUpcoming(V);
-    renderAllocation(V);
-    renderSplits();
+    renderAllocation();
     renderPositionsTable();
   }
 
@@ -1086,7 +1093,17 @@
     ].join('');
   }
 
+  // "#3987e5" + alpha -> "rgba(57, 135, 229, a)" (chart fills from the theme colours).
+  function hexAlpha(hex, a) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex).trim());
+    if (!m) return hex;
+    const n = parseInt(m[1], 16);
+    return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+  }
+
   // Line chart of one period: kind 'twr' = portfolio vs benchmark in %, 'value' = value vs money put in.
+  // The last value of each line is written at its end and in the legend. Dragging the mouse over
+  // the chart marks a stretch and shows the return of just that stretch.
   function perfChart(id, period, kind) {
     const shown = thin(period.points, 420);
     const labels = shown.map((p) => fmtDate(p.date));
@@ -1097,7 +1114,7 @@
       label,
       data: values,
       borderColor: color,
-      backgroundColor: fill || color,
+      backgroundColor: color,
       borderWidth: 2,
       pointRadius: dots ? dot : 0,
       pointBackgroundColor: color,
@@ -1105,52 +1122,242 @@
       pointHoverRadius: 4,
       pointHoverBorderColor: cssVar('--surface'),
       pointHoverBorderWidth: 2,
-      fill: Boolean(fill),
       tension: 0,
       spanGaps: true,
-    });
-    const lineOptions = (fmtY, fmtTick = fmtY) => ({
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: { duration: 250 },
-      interaction: { mode: 'index', intersect: false },
-      plugins: {
-        legend: { display: true, position: 'top', align: 'start', labels: { color: cssVar('--ink-2'), boxWidth: 10, boxHeight: 10, usePointStyle: true, pointStyle: 'rectRounded' } },
-        tooltip: { ...tooltipBase(), displayColors: true, callbacks: { label: (c) => ` ${c.dataset.label}: ${fmtY(c.parsed.y)}` } },
-      },
-      scales: {
-        // Denser grid: a vertical line per date label, more steps on the value axis, a stronger 0 line.
-        x: { grid: { display: true, color: cssVar('--grid'), drawTicks: false }, border: { color: cssVar('--axis') }, ticks: { maxTicksLimit: narrow ? 5 : 12, maxRotation: 0, padding: 6 } },
-        y: {
-          grid: { color: (c) => (c.tick && c.tick.value === 0 ? cssVar('--axis') : cssVar('--grid')), lineWidth: (c) => (c.tick && c.tick.value === 0 ? 1.5 : 1) },
-          border: { display: false },
-          ticks: { callback: (v, i, ticks) => fmtTick(v, ticks), maxTicksLimit: narrow ? 7 : 11 },
+      ...(fill ? {
+        fill: 'start',
+        // Soft area under the line, fading towards the bottom of the chart.
+        backgroundColor: (c) => {
+          const area = c.chart.chartArea;
+          if (!area) return hexAlpha(color, 0.12);
+          const g = c.chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+          g.addColorStop(0, hexAlpha(color, 0.26));
+          g.addColorStop(1, hexAlpha(color, 0));
+          return g;
         },
-      },
+      } : { fill: false }),
     });
+    const fmtEnd = kind === 'twr' ? (v) => fmtPct(v, true) : (v) => fmtM0(v);
+    const lastOf = (ds) => {
+      for (let i = ds.data.length - 1; i >= 0; i--) if (ds.data[i] !== null && ds.data[i] !== undefined) return i;
+      return -1;
+    };
+
+    // Value at the end of each line (dot + label right of the plot; labels pushed apart when close).
+    const endLabels = {
+      id: 'endLabels',
+      afterDatasetsDraw(chart) {
+        const { ctx } = chart;
+        const items = [];
+        chart.data.datasets.forEach((ds, di) => {
+          if (!chart.isDatasetVisible(di)) return;
+          const i = lastOf(ds);
+          const el = i >= 0 ? chart.getDatasetMeta(di).data[i] : null;
+          if (!el) return;
+          items.push({ x: el.x, y: el.y, color: ds.borderColor, text: fmtEnd(ds.data[i]) });
+        });
+        items.sort((a, b) => a.y - b.y);
+        for (let k = 1; k < items.length; k++) items[k].ly = Math.max(items[k].y, (items[k - 1].ly ?? items[k - 1].y) + 15);
+        ctx.save();
+        ctx.font = `600 11.5px ${chartFont()}`;
+        ctx.textBaseline = 'middle';
+        items.forEach((it) => {
+          ctx.beginPath();
+          ctx.arc(it.x, it.y, 3.5, 0, Math.PI * 2);
+          ctx.fillStyle = it.color;
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = cssVar('--surface');
+          ctx.stroke();
+          // On a phone the plot is narrow: the dot stays, the number is in the legend.
+          if (narrow) return;
+          ctx.fillStyle = it.color;
+          ctx.fillText(it.text, it.x + 9, it.ly ?? it.y);
+        });
+        ctx.restore();
+      },
+    };
+
+    // Mouse selection: shaded stretch between the press and the current point.
+    const sel = { a: null, b: null };
+    const selection = {
+      id: 'selection',
+      beforeDatasetsDraw(chart) {
+        if (sel.a === null || sel.b === null || sel.a === sel.b) return;
+        const { ctx, chartArea: area, scales } = chart;
+        const x1 = scales.x.getPixelForValue(Math.min(sel.a, sel.b));
+        const x2 = scales.x.getPixelForValue(Math.max(sel.a, sel.b));
+        ctx.save();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+        ctx.fillRect(x1, area.top, x2 - x1, area.bottom - area.top);
+        ctx.strokeStyle = cssVar('--axis');
+        ctx.lineWidth = 1;
+        [x1, x2].forEach((x) => { ctx.beginPath(); ctx.moveTo(x, area.top); ctx.lineTo(x, area.bottom); ctx.stroke(); });
+        ctx.restore();
+      },
+    };
+
+    const sets = [];
+    if (kind === 'twr') {
+      sets.push(lineDs(t('perf.portfolio'), shown.map((p) => (p.twr === null ? null : E.round(p.twr * 100, 2))), cssVar('--series-1'), true, true));
+      if (shown.some((p) => p.bench !== null)) sets.push(lineDs(`${t('perf.benchmark')} (${benchLabel()})`, shown.map((p) => (p.bench === null ? null : E.round(p.bench * 100, 2))), cssVar('--series-2'), false, true));
+    } else {
+      sets.push(lineDs(t('perf.value'), shown.map((p) => E.round(p.value, 2)), cssVar('--series-1'), true));
+      sets.push(lineDs(t('perf.invested'), shown.map((p) => E.round(p.netInvested, 2)), cssVar('--ink-3')));
+    }
+    // Room right of the plot for the end labels.
+    const longest = Math.max(0, ...sets.map((ds) => { const i = lastOf(ds); return i >= 0 ? fmtEnd(ds.data[i]).length : 0; }));
+    const padRight = narrow ? 8 : Math.ceil(longest * 6.9) + 16;
     // Percent ticks: as many decimals as the step needs (1 → 0, 0.5 → 1, 0.05 → 2).
     const pctTick = (v, ticks) => {
       const step = ticks && ticks.length > 1 ? Math.abs(ticks[1].value - ticks[0].value) : 1;
       const dec = Math.min(3, (String(Number(step.toFixed(6))).split('.')[1] || '').length);
       return `${localNum(E.round(v, dec))}${pctSuffix()}`;
     };
-    if (kind === 'twr') {
-      const sets = [lineDs(t('perf.portfolio'), shown.map((p) => (p.twr === null ? null : E.round(p.twr * 100, 2))), cssVar('--series-1'), null, true)];
-      if (shown.some((p) => p.bench !== null)) sets.push(lineDs(`${t('perf.benchmark')} (${benchLabel()})`, shown.map((p) => (p.bench === null ? null : E.round(p.bench * 100, 2))), cssVar('--series-2'), null, true));
-      makeChart(id, { type: 'line', data: { labels, datasets: sets }, options: lineOptions((v) => fmtPct(v, true), pctTick) });
-      return;
-    }
+    const fmtY = kind === 'twr' ? (v) => fmtPct(v, true) : (v) => fmtM0(v);
+    const fmtTick = kind === 'twr' ? pctTick : (v) => fmtM0(v);
     makeChart(id, {
       type: 'line',
-      data: {
-        labels,
-        datasets: [
-          lineDs(t('perf.value'), shown.map((p) => E.round(p.value, 2)), cssVar('--series-1'), cssVar('--series-1-fill')),
-          lineDs(t('perf.invested'), shown.map((p) => E.round(p.netInvested, 2)), cssVar('--ink-3')),
-        ],
+      data: { labels, datasets: sets },
+      plugins: [selection, endLabels],
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 250 },
+        interaction: { mode: 'index', intersect: false },
+        layout: { padding: { right: padRight, top: 6 } },
+        plugins: {
+          legend: {
+            display: true,
+            position: 'top',
+            align: 'start',
+            labels: {
+              color: cssVar('--ink-2'),
+              boxWidth: 10,
+              boxHeight: 10,
+              usePointStyle: true,
+              pointStyle: 'rectRounded',
+              // "Portfolio  +75,4 %": the legend carries the last value of each line.
+              generateLabels(chart) {
+                const items = window.Chart.defaults.plugins.legend.labels.generateLabels(chart);
+                items.forEach((it) => {
+                  const ds = chart.data.datasets[it.datasetIndex];
+                  const i = ds ? lastOf(ds) : -1;
+                  if (i >= 0) it.text = `${ds.label}  ${fmtEnd(ds.data[i])}`;
+                  it.fillStyle = ds ? ds.borderColor : it.fillStyle;
+                });
+                return items;
+              },
+            },
+          },
+          tooltip: { ...tooltipBase(), displayColors: true, callbacks: { label: (c) => ` ${c.dataset.label}: ${fmtY(c.parsed.y)}` } },
+        },
+        scales: {
+          // Denser grid: a vertical line per date label, more steps on the value axis, a stronger 0 line.
+          x: { grid: { display: true, color: cssVar('--grid'), drawTicks: false }, border: { color: cssVar('--axis') }, ticks: { maxTicksLimit: narrow ? 4 : 12, maxRotation: 0, padding: 6, autoSkipPadding: 14 } },
+          y: {
+            grid: { color: (c) => (c.tick && c.tick.value === 0 ? cssVar('--axis') : cssVar('--grid')), lineWidth: (c) => (c.tick && c.tick.value === 0 ? 1.5 : 1) },
+            border: { display: false },
+            ticks: { callback: (v, i, ticks) => fmtTick(v, ticks), maxTicksLimit: narrow ? 7 : 11 },
+          },
+        },
       },
-      options: lineOptions((v) => fmtM0(v)),
     });
+    attachSelection(id, sel, shown, period, kind);
+  }
+
+  function chartFont() {
+    return (window.Chart && window.Chart.defaults.font.family) || 'system-ui, sans-serif';
+  }
+
+  // Mouse drag over a performance chart: marks a stretch and writes its return (and, for the
+  // value chart, the profit in money) into a box over the chart. A click without dragging or
+  // a new tab / period clears it. Touch is left for scrolling the page.
+  function attachSelection(id, sel, shown, period, kind) {
+    const chart = charts[id];
+    const canvas = document.getElementById(id);
+    if (!canvas) return;
+    if (canvas.selOff) canvas.selOff();
+    // The result line sits right under the chart (in place of the tip), so it never covers
+    // the legend or the lines.
+    const wrap = canvas.parentElement;
+    let box = wrap.nextElementSibling;
+    if (box && box.classList.contains('chart-sel')) box.remove();
+    if (!chart || shown.length < 2) return;
+    box = document.createElement('div');
+    box.className = 'chart-sel';
+    box.hidden = true;
+    wrap.after(box);
+    let dragging = false;
+    const idxAt = (ev) => {
+      const r = canvas.getBoundingClientRect();
+      const v = chart.scales.x.getValueForPixel(ev.clientX - r.left);
+      return Math.max(0, Math.min(shown.length - 1, Math.round(v)));
+    };
+    const inPlot = (ev) => {
+      const r = canvas.getBoundingClientRect();
+      const x = ev.clientX - r.left;
+      const y = ev.clientY - r.top;
+      const a = chart.chartArea;
+      return a && x >= a.left && x <= a.right && y >= a.top && y <= a.bottom;
+    };
+    const show = () => {
+      if (sel.a === null || sel.b === null || sel.a === sel.b) {
+        box.hidden = true;
+        return;
+      }
+      const p = shown[Math.min(sel.a, sel.b)];
+      const q = shown[Math.max(sel.a, sel.b)];
+      const ret = (x, y) => (x !== null && y !== null && 1 + x > 0 ? (1 + y) / (1 + x) - 1 : null);
+      const twr = ret(p.twr, q.twr);
+      const bench = ret(p.bench, q.bench);
+      const parts = [
+        `<span class="cs-dates">${esc(fmtDate(p.date))} – ${esc(fmtDate(q.date))}</span>`,
+        `<span>${esc(t('perf.portfolio'))} <strong class="${twr === null ? '' : plClass(twr)}">${esc(pctOr(twr))}</strong></span>`,
+      ];
+      if (bench !== null) parts.push(`<span>${esc(t('perf.benchmark'))} <strong>${esc(pctOr(bench))}</strong></span>`);
+      if (kind === 'value') {
+        // Profit of the stretch = change in value - money put in + dividends paid in it.
+        const divs = period.points.filter((x) => x.date > p.date && x.date <= q.date).reduce((s, x) => s + (x.dividend || 0), 0);
+        const profit = q.value - p.value - (q.netInvested - p.netInvested) + divs;
+        parts.push(`<span>${esc(t('perf.selProfit'))} <strong class="${plClass(profit)}">${esc(fmtSignedM(profit))}</strong></span>`);
+      }
+      box.innerHTML = parts.join('');
+      box.hidden = false;
+    };
+    const down = (ev) => {
+      if (ev.pointerType !== 'mouse' || ev.button !== 0 || !inPlot(ev)) return;
+      dragging = true;
+      sel.a = idxAt(ev);
+      sel.b = sel.a;
+      show();
+      chart.draw();
+    };
+    const move = (ev) => {
+      if (!dragging) return;
+      sel.b = idxAt(ev);
+      show();
+      chart.draw();
+    };
+    const up = () => {
+      if (!dragging) return;
+      dragging = false;
+      if (sel.a === sel.b) {
+        sel.a = null;
+        sel.b = null;
+        show();
+        chart.draw();
+      }
+    };
+    canvas.addEventListener('pointerdown', down);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    canvas.selOff = () => {
+      canvas.removeEventListener('pointerdown', down);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      delete canvas.selOff;
+    };
   }
 
   function renderOvChart(V, pts) {
@@ -1215,33 +1422,33 @@
     const last = pts ? pts[pts.length - 1].date : null;
     const pa = pts ? E.annualize(total, first, last) : null;
     const years = pts ? E.daysBetween(first, last) / 365.25 : 0;
-    const bench = pts && pts.some((p) => p.benchIndex > 0) ? pts[pts.length - 1].benchIndex - 1 : null;
+
     const net = netInvestedOf(view.src.transactions);
     const divYield = s.totalValue > 0 ? (V.ttm / s.totalValue) * 100 : null;
 
     const cls = (v) => (v === null || v === undefined || !Number.isFinite(v) ? '' : plClass(v));
-    const tile = (label, value, sub, c = '') => `
-      <article class="kpi">
+    const tile = (label, value, sub, c = '', extra = '') => `
+      <article class="kpi${extra}">
         <span class="kpi-label">${esc(label)}</span>
         <strong class="kpi-value ${c}">${esc(value)}</strong>
         <span class="kpi-sub">${esc(sub)}</span>
       </article>`;
     const need = t('ov.k.needHistory');
+    // Two rows of six on a wide screen: money first, then returns. The benchmark is in the chart.
     $('#ovKpis').innerHTML = [
+      tile(t('kpi.value'), fmtM(s.totalValue), t('ov.k.valueSub'), '', ' kpi-main'),
       tile(t('ov.k.cost'), fmtM(s.totalCost), t('ov.k.costSub')),
       tile(t('ov.k.net'), fmtM(net), t('ov.k.netSub')),
-      tile(t('kpi.unrealized'), fmtSignedM(s.unrealized), t('ov.k.unrealSub', { v: fmtPct(s.unrealizedPct, true) }), plClass(s.unrealized)),
       tile(t('ov.k.realized'), fmtSignedM(s.realizedPL), t('ov.k.realizedSub'), plClass(s.realizedPL)),
+      tile(t('kpi.unrealized'), fmtSignedM(s.unrealized), t('ov.k.unrealSub', { v: fmtPct(s.unrealizedPct, true) }), plClass(s.unrealized)),
       tile(t('kpi.dividends'), fmtM(V.netDivs), t('ov.k.divSub', { v: fmtM(V.ttm) })),
       tile(t('ov.k.yield'), divYield === null ? '—' : fmtPct(divYield), t('ov.k.yieldSub', { v: fmtPct(V.yoc) })),
-      // No % here: P/L of positions sold long ago over the cost of what is held now can be huge.
-      // The return in % is the TWR / XIRR tiles below.
-      tile(t('kpi.total'), fmtSignedM(V.totalReturn), t('kpi.totalSub'), plClass(V.totalReturn)),
-      tile(t('kpi.taxFree'), fmtM(s.taxFreeValue), t('kpi.taxFreeSub', { pct: fmtPct1(s.taxFreePct) })),
       tile(t('perf.total'), pctOr(total), pts ? t('perf.since', { date: fmtDate(first) }) : need, cls(total)),
       tile(t('ov.k.twrPa'), pctOr(pa), pa !== null ? t('ov.k.cagr', { n: localNum(E.round(years, 1)) }) : pts ? t('ov.k.underYear') : need, cls(pa)),
       tile(t('ov.k.mwr'), pctOr(V.irr), V.irr === null ? t('ov.k.mwrShort') : t('ov.k.mwrSub'), cls(V.irr)),
-      tile(t('perf.bench'), pctOr(bench), bench !== null ? t('perf.benchSub', { s: benchLabel() }) : pts ? t('ov.k.needBench') : need, ''),
+      // No % here: P/L of positions sold long ago over the cost of what is held now can be huge.
+      tile(t('kpi.total'), fmtSignedM(V.totalReturn), t('kpi.totalSub'), plClass(V.totalReturn)),
+      tile(t('kpi.taxFree'), fmtM(s.taxFreeValue), t('kpi.taxFreeSub', { pct: fmtPct1(s.taxFreePct) })),
     ].join('');
   }
 
@@ -1343,36 +1550,198 @@
   }
 
   // Allocation: top 10 + "Other"
-  function renderAllocation(V) {
-    const positions = V.positions;
-    const top = positions.slice(0, 10);
-    const rest = positions.slice(10);
-    const labels = top.map((p) => p.ticker);
-    const weights = top.map((p) => E.round(p.weightPct, 2));
-    const values = top.map((p) => p.marketValue);
-    if (rest.length) {
-      labels.push(t('ov.other'));
-      weights.push(E.round(sum(rest, (p) => p.weightPct), 2));
-      values.push(sum(rest, (p) => p.marketValue));
+  // Portfolio composition: one donut + legend per view (titles, sectors, asset types, currencies,
+  // countries, brokers, holding test), by market value or by money put in (cost of open lots).
+  const ALLOC_DIMS = ['ticker', 'sector', 'type', 'ccy', 'country', 'broker', 'tax'];
+
+  function allocGroups(dim, basis) {
+    const V = view.calc;
+    const amount = (x) => (basis === 'cost' ? x.costBasis : x.marketValue) || 0;
+    // Stocks by the company's country; funds and crypto are spread over many countries,
+    // so they get their own groups instead of the fund's domicile (Ireland for most ETFs).
+    const countryKey = (p) => {
+      const type = typeOf(p.ticker);
+      if (type === 'etf') return '~ETF';
+      if (type === 'crypto') return '~CRYPTO';
+      return E.countryOf(p.ticker, data.meta) || '';
+    };
+    const keyOf = {
+      ticker: (p) => p.ticker,
+      sector: (p) => E.sectorOf(p.ticker, data.meta) || '',
+      type: (p) => typeOf(p.ticker),
+      ccy: (p) => E.currencyOf(p.ticker, data.meta) || '',
+      country: countryKey,
+    };
+    const labelOf = {
+      ticker: (k) => k,
+      sector: (k) => (k ? t(`sec.${k}`) : t('sec.notSet')),
+      type: (k) => t(`type.${k}`),
+      ccy: (k) => k || t('sec.unknown'),
+      country: (k) => (k === '~ETF' ? t('ov.countryEtf') : k === '~CRYPTO' ? t('ov.countryCrypto') : k ? countryName(k) : t('sec.unknown')),
+      broker: (k) => BROKER_NAMES[k] || k,
+      tax: (k) => t(k === 'free' ? 'ov.free' : 'ov.waiting'),
+    };
+    // Brokers and the holding test come from the lots: one position can be at both brokers
+    // and only partly past the holding test.
+    const pieces = dim === 'broker' || dim === 'tax'
+      ? V.openLots.map((l) => ({ key: dim === 'broker' ? l.broker : l.isFree ? 'free' : 'wait', ticker: l.ticker, value: amount(l) }))
+      : V.positions.map((p) => ({ key: keyOf[dim](p), ticker: p.ticker, value: amount(p) }));
+    const by = {};
+    pieces.forEach((x) => {
+      const g = by[x.key] || (by[x.key] = { key: x.key, value: 0, pieces: [] });
+      g.value += x.value;
+      g.pieces.push(x);
+    });
+    let groups = Object.values(by).filter((g) => g.value > 0.005).sort((a, b) => b.value - a.value);
+    // Titles are all listed; other views keep the 8 biggest groups and sum the rest.
+    if (dim !== 'ticker' && groups.length > 9) {
+      const rest = groups.slice(8);
+      groups = groups.slice(0, 8);
+      groups.push({ key: '__other', value: rest.reduce((s, g) => s + g.value, 0), pieces: rest.flatMap((g) => g.pieces) });
     }
-    horizontalBars(
-      'chartAlloc',
-      labels.length ? labels : [t('noData')],
-      weights.length ? weights : [0],
-      (c) => ` ${fmtPct(c.parsed.x)} · ${fmtM(values[c.dataIndex] || 0)}`,
-      (v) => `${v}${pctSuffix()}`,
-      (i, probe) => {
-        // Only real positions are clickable; "Other" is a sum of many. probe = hover check only.
-        if (!top[i]) return false;
-        if (!probe) openPosition(top[i].ticker);
-        return true;
+    const total = groups.reduce((s, g) => s + g.value, 0);
+    const colors = { free: cssVar('--good'), wait: cssVar('--warn') };
+    // More slices than palette colours (titles): each further round of the palette is lighter
+    // or darker, neighbours always differ, and the last slice (next to the first one in the
+    // ring) never takes the first slice's colour.
+    const shade = (hex, round) => {
+      const mix = [0, 0.38, -0.32, 0.62][round % 4];
+      const n = parseInt(hex.slice(1), 16);
+      const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.round(mix >= 0 ? v + (255 - v) * mix : v * (1 + mix)));
+      return `rgb(${ch.join(', ')})`;
+    };
+    const colorAt = (i) => {
+      let j = i % CAT_COLORS.length;
+      if (groups.length > CAT_COLORS.length && i === groups.length - 1 && j === 0) j = 4;
+      return shade(CAT_COLORS[j], Math.floor(i / CAT_COLORS.length));
+    };
+    return {
+      total,
+      groups: groups.map((g, i) => ({
+        key: g.key,
+        label: g.key === '__other' ? t('ov.other') : labelOf[dim](g.key),
+        name: dim === 'ticker' ? ((data.meta[g.key] && data.meta[g.key].name) || '') : '',
+        value: g.value,
+        color: colors[g.key] || (g.key === '__other' || g.key === '' ? cssVar('--ink-3') : colorAt(i)),
+        members: memberList(g.pieces),
+      })),
+    };
+  }
+
+  let allocPick = () => {};
+
+  function renderAllocation() {
+    if (!ALLOC_DIMS.includes(ui.allocDim)) ui.allocDim = 'ticker';
+    const dim = ui.allocDim;
+    const basis = ui.allocBasis === 'cost' ? 'cost' : 'value';
+    $$('[data-action="alloc-dim"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.d === dim)));
+    $$('[data-action="alloc-basis"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.b === basis)));
+    const { total, groups } = allocGroups(dim, basis);
+    const pct = (v) => (total > 0 ? (v / total) * 100 : 0);
+    const center = $('#allocCenter');
+    const showCenter = (g) => {
+      center.innerHTML = g
+        ? `<strong>${esc(fmtPct1(pct(g.value)))}</strong><span>${esc(dim === 'ticker' && g.name ? g.name : g.label)}</span>`
+        : '';
+    };
+    if (!groups.length) {
+      destroyChart('chartAlloc');
+      showCenter(null);
+      $('#allocLegend').innerHTML = `<li class="muted small">${esc(t('noData'))}</li>`;
+      $('#allocMembers').innerHTML = '';
+      return;
+    }
+    showCenter(groups[0]);
+    const pick = (i) => {
+      const g = groups[i];
+      if (!g) return;
+      if (dim === 'ticker') {
+        openPosition(g.key);
+        return;
       }
-    );
+      ui.allocOpen = ui.allocOpen === `${dim}:${g.key}` ? '' : `${dim}:${g.key}`;
+      renderAllocation();
+    };
+    makeChart('chartAlloc', {
+      type: 'doughnut',
+      data: {
+        labels: groups.map((g) => g.label),
+        datasets: [{
+          data: groups.map((g) => E.round(g.value, 2)),
+          backgroundColor: groups.map((g) => g.color),
+          borderColor: cssVar('--surface'),
+          borderWidth: groups.length > 1 ? 2 : 0,
+          hoverOffset: 6,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: '70%',
+        animation: { duration: 250 },
+        layout: { padding: 6 },
+        plugins: { legend: { display: false }, tooltip: { enabled: false } },
+        onHover: (ev, els) => {
+          showCenter(els.length ? groups[els[0].index] : groups[0]);
+          ev.native.target.style.cursor = els.length ? 'pointer' : 'default';
+        },
+        onClick: (ev, els) => { if (els.length) pick(els[0].index); },
+      },
+    });
+    const chart = charts.chartAlloc;
+    const open = ui.allocOpen.startsWith(`${dim}:`) ? ui.allocOpen.slice(dim.length + 1) : '';
+    $('#allocLegend').className = `alloc-legend${dim === 'ticker' ? ' is-titles' : ''}`;
+    $('#allocLegend').innerHTML = groups.map((g, i) => {
+      const clickable = dim === 'ticker' ? g.key !== '__other' : g.members.length > 0;
+      const head = dim === 'ticker'
+        ? `<span class="ticker al-chip">${esc(g.label)}</span><span class="al-name">${esc(g.name)}</span>`
+        : `<span class="al-name">${esc(g.label)} <span class="lg-count">${esc(String(g.members.length))}</span></span>`;
+      return `
+        <li><button type="button" class="al-item${open === g.key ? ' open' : ''}" data-action="alloc-pick" data-i="${i}"${clickable ? '' : ' disabled'}
+          title="${esc(`${g.label}${g.name ? ` · ${g.name}` : ''} · ${fmtM(g.value)}`)}"${dim === 'ticker' ? '' : ` aria-expanded="${open === g.key}"`}>
+          <span class="swatch" style="background:${g.color}"></span>${head}
+          <span class="al-pct">${esc(fmtPct1(pct(g.value)))}</span>
+          ${dim === 'ticker' ? '' : `<span class="al-val">${esc(fmtM(g.value))}</span>`}
+        </button></li>`;
+    }).join('');
+    // Hovering a legend row lights up its slice and writes it in the middle of the donut.
+    $$('#allocLegend .al-item').forEach((b) => {
+      const i = Number(b.dataset.i);
+      b.onmouseenter = () => {
+        if (chart) {
+          chart.setActiveElements([{ datasetIndex: 0, index: i }]);
+          chart.update('none');
+        }
+        showCenter(groups[i]);
+      };
+      b.onmouseleave = () => {
+        if (chart) {
+          chart.setActiveElements([]);
+          chart.update('none');
+        }
+        showCenter(groups[0]);
+      };
+    });
+    allocPick = pick;
+    const g = groups.find((x) => x.key === open);
+    $('#allocMembers').innerHTML = g ? `<h4 class="mini-title">${esc(g.label)}</h4>${splitMembers(g, total)}` : '';
+  }
+  // Positions passing the type filter and the search box (ticker or company name).
+  function shownPositions() {
+    const nameOf = (tk) => (data.meta[tk] && data.meta[tk].name) || '';
+    const q = ui.posSearch.trim().toLowerCase();
+    return view.calc.positions.filter((p) => typeMatches(p.ticker, ui.posType)
+      && (!q || p.ticker.toLowerCase().includes(q) || nameOf(p.ticker).toLowerCase().includes(q)));
   }
 
   function renderPositionsTable() {
-    const positions = view.calc.positions.filter((p) => typeMatches(p.ticker, ui.posType));
+    const nameOf = (tk) => (data.meta[tk] && data.meta[tk].name) || '';
+    const q = ui.posSearch.trim().toLowerCase();
+    const positions = shownPositions();
     $('#posType').value = ui.posType;
+    const search = $('#posSearch');
+    if (document.activeElement !== search) search.value = ui.posSearch;
+    const maxWeight = Math.max(0, ...view.calc.positions.map((p) => p.weightPct));
     $('#posCount').textContent = `${positions.length} · ${fmtM(sum(positions, (p) => p.marketValue))}`;
     const L = (k) => esc(t(k));
     // Prices are typed in EUR; the USD view only shows them.
@@ -1392,6 +1761,7 @@
               <td class="cell-head" data-label="${L('col.ticker')}">
                 <span class="chev" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
                 <span class="ticker">${esc(p.ticker)}</span>${categoryBadge(p.ticker, p.brokers)}
+                ${nameOf(p.ticker) ? `<span class="sub pos-name" title="${esc(nameOf(p.ticker))}">${esc(nameOf(p.ticker))}</span>` : ''}
                 <span class="sub pos-meta">${esc(t(pluralKey('pos.lots', lots.length), { n: lots.length, date: fmtDate(lots[0] ? lots[0].date : '') }))}</span>
               </td>
               <td data-label="${L('col.broker')}"><span class="badges">${p.brokers.map(brokerBadge).join('')}</span></td>
@@ -1404,12 +1774,12 @@
               </td>
               <td class="num strong" data-label="${L('col.value')}">${esc(fmtM(p.marketValue))}</td>
               ${plCell(t('col.pl'), p.unrealized, p.unrealizedPct, fmtSignedM)}
-              <td class="num" data-label="${L('col.weight')}">${esc(fmtPct(p.weightPct))}</td>
+              <td class="num" data-label="${L('col.weight')}"><span class="weight-cell">${esc(fmtPct(p.weightPct))}<span class="weight-bar" aria-hidden="true"><span style="width:${maxWeight > 0 ? Math.max(2, (p.weightPct / maxWeight) * 100).toFixed(1) : 0}%"></span></span></span></td>
               <td class="num" data-label="${L('col.exempt')}"><span class="${exemptCls} strong">${esc(fmtPct(p.taxFreePct))}</span></td>
             </tr>${open ? lotDetailRow(lots, p.ticker) : ''}`;
         })
         .join('')
-      : emptyRow(9, 'lots.empty');
+      : emptyRow(9, q && view.calc.positions.length ? 'ov.posNone' : 'lots.empty');
     const allOpen = positions.length > 0 && positions.every((p) => ui.expanded.has(p.ticker));
     $('#expandAll').textContent = t(allOpen ? 'pos.collapseAll' : 'pos.expandAll');
   }
@@ -1441,44 +1811,6 @@
   }
 
   // Overview splits. Every group can be opened to show the positions in it.
-  function renderSplits() {
-    const { positions, summary } = view.calc;
-    const total = summary.totalValue;
-    $('#typeSplit').innerHTML = groupedSplit(positions, total, (p) => typeOf(p.ticker), (k) => t(`type.${k}`), 'type');
-
-    // Brokers and the holding test come from the lots: one position can be at both brokers
-    // and only partly past the holding test.
-    const byBroker = {};
-    const free = [];
-    const waiting = [];
-    view.calc.openLots.forEach((l) => {
-      (byBroker[l.broker] = byBroker[l.broker] || []).push({ ticker: l.ticker, value: l.marketValue });
-      (l.isFree ? free : waiting).push({ ticker: l.ticker, value: l.marketValue });
-    });
-    const brokers = Object.entries(summary.brokerValues).sort((a, b) => b[1] - a[1]);
-    $('#brokerSplit').innerHTML = splitBar(
-      brokers.map(([b, v], i) => ({
-        key: b,
-        label: BROKER_NAMES[b] || b,
-        value: v,
-        color: i === 0 ? 'var(--series-1)' : 'var(--series-2)',
-        members: memberList(byBroker[b] || []),
-      })),
-      total,
-      'broker'
-    );
-    // Holding-test split (status colours, always with an icon + label)
-    $('#taxSplit').innerHTML = splitBar(
-      [
-        { key: 'free', label: t('ov.free'), value: summary.taxFreeValue, color: 'var(--good)', icon: 'check', members: memberList(free) },
-        { key: 'wait', label: t('ov.waiting'), value: total - summary.taxFreeValue, color: 'var(--warn)', icon: 'clock', members: memberList(waiting) },
-      ],
-      total,
-      'tax'
-    );
-    renderExposure(positions, total);
-  }
-
   // [{ ticker, value }] (several pieces per ticker possible) -> one row per ticker, biggest first.
   function memberList(pieces) {
     const m = {};
@@ -1490,6 +1822,8 @@
   function openPosition(ticker) {
     if (!calc.positions.some((p) => p.ticker === ticker)) return;
     if (!typeMatches(ticker, ui.posType)) ui.posType = 'ALL';
+    ui.posSearch = '';
+    $('#posSearch').value = '';
     ui.expanded.add(ticker);
     renderPositionsTable();
     const row = $$('#positionsBody .pos-row').find((r) => r.dataset.ticker === ticker);
@@ -1513,49 +1847,6 @@
         </button></li>`;
     }).join('');
     return `<ul class="lg-members">${rows}</ul>`;
-  }
-
-  function splitBar(parts, total, id) {
-    const visible = parts.filter((p) => p.value > 0.005);
-    if (!(total > 0) || !visible.length) return `<p class="muted small">${esc(t('noData'))}</p>`;
-    const icon = (name) => (name === 'check'
-      ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>'
-      : name === 'clock'
-        ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>'
-        : '');
-    const bar = visible
-      .map((p) => `<span style="flex-grow:${p.value};background:${p.color}" title="${esc(p.label)}"></span>`)
-      .join('');
-    const chev = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
-    const legend = parts
-      .map((p) => {
-        if (id && p.members && p.members.length && p.value > 0.005) {
-          const k = `${id}:${p.key}`;
-          const open = ui.splitOpen.has(k);
-          return `
-        <li class="lg-click${open ? ' open' : ''}">
-          <button type="button" class="lg-row" data-action="split-toggle" data-split="${esc(k)}" aria-expanded="${open}">
-            <span class="swatch" style="background:${p.color}"></span>
-            <span class="lg-icon">${icon(p.icon)}</span>
-            <span class="lg-label">${esc(p.label)} <span class="lg-count">${esc(String(p.members.length))}</span></span>
-            <span class="lg-value">${esc(fmtPct1((p.value / total) * 100))}</span>
-            <span class="lg-sub">${esc(fmtM(p.value))}</span>
-            <span class="chev">${chev}</span>
-          </button>
-          ${open ? splitMembers(p, total) : ''}
-        </li>`;
-        }
-        return `
-        <li>
-          <span class="swatch" style="background:${p.color}"></span>
-          ${icon(p.icon)}
-          <span class="lg-label">${esc(p.label)}</span>
-          <span class="lg-value">${esc(fmtPct1((p.value / total) * 100))}</span>
-          <span class="lg-sub">${esc(fmtM(p.value))}</span>
-        </li>`;
-      })
-      .join('');
-    return `<div class="split-bar" role="img" aria-label="${esc(parts.map((p) => `${p.label} ${fmtPct1((p.value / total) * 100)}`).join(', '))}">${bar}</div><ul class="split-legend">${legend}</ul>`;
   }
 
   // ---------------------------------------------------------------------------
@@ -2299,49 +2590,6 @@
   // ---------------------------------------------------------------------------
   // Exposure: currency, country, sector (overview)
   // ---------------------------------------------------------------------------
-
-  function groupedSplit(positions, total, keyOf, labelOf, id) {
-    const sums = {};
-    const pieces = {};
-    positions.forEach((p) => {
-      const k = keyOf(p) || '';
-      sums[k] = (sums[k] || 0) + p.marketValue;
-      (pieces[k] = pieces[k] || []).push({ ticker: p.ticker, value: p.marketValue });
-    });
-    const entries = Object.entries(sums).sort((a, b) => b[1] - a[1]);
-    const top = entries.slice(0, 6);
-    const rest = entries.slice(6);
-    if (rest.length) {
-      top.push(['__other', rest.reduce((s, x) => s + x[1], 0)]);
-      pieces.__other = rest.flatMap(([k]) => pieces[k]);
-    }
-    return splitBar(top.map(([k, v], i) => ({
-      key: k,
-      label: k === '__other' ? t('ov.other') : labelOf(k),
-      value: v,
-      color: k === '__other' || !k ? 'var(--ink-3)' : CAT_COLORS[i % CAT_COLORS.length],
-      members: memberList(pieces[k] || []),
-    })), total, id);
-  }
-
-  function renderExposure(positions, total) {
-    $('#curSplit').innerHTML = groupedSplit(positions, total, (p) => E.currencyOf(p.ticker, data.meta), (k) => k || t('sec.unknown'), 'cur');
-    // Stocks by the company's country; funds and crypto are spread over many countries,
-    // so they get their own groups instead of the fund's domicile (Ireland for most ETFs).
-    const countryKey = (p) => {
-      const type = typeOf(p.ticker);
-      if (type === 'etf') return '~ETF';
-      if (type === 'crypto') return '~CRYPTO';
-      return E.countryOf(p.ticker, data.meta);
-    };
-    const countryLabel = (k) => {
-      if (k === '~ETF') return t('ov.countryEtf');
-      if (k === '~CRYPTO') return t('ov.countryCrypto');
-      return k ? countryName(k) : t('sec.unknown');
-    };
-    $('#countrySplit').innerHTML = groupedSplit(positions, total, countryKey, countryLabel, 'country');
-    $('#sectorSplit').innerHTML = groupedSplit(positions, total, (p) => E.sectorOf(p.ticker, data.meta), (k) => (k ? t(`sec.${k}`) : t('sec.notSet')), 'sector');
-  }
 
   function autoSectorLabel(ticker) {
     const auto = E.sectorOf(ticker, { [ticker]: { ...(data.meta[ticker] || {}), sector: '' } });
@@ -3740,7 +3988,8 @@
     saveProfiles();
     load();
     ui.expanded = new Set();
-    ui.splitOpen = new Set();
+    ui.allocOpen = '';
+    ui.posSearch = '';
     ui.saleOpen = new Set();
     ui.simPos = '';
     ui.simQty = '';
@@ -3961,19 +4210,26 @@
       const card = $('#filingCard');
       if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
     },
-    'split-toggle': (el) => {
-      const k = el.dataset.split;
-      if (ui.splitOpen.has(k)) ui.splitOpen.delete(k);
-      else ui.splitOpen.add(k);
-      renderSplits();
-      const again = [...document.querySelectorAll('[data-split]')].find((b) => b.dataset.split === k);
-      if (again) again.focus();
+    'alloc-dim': (el) => {
+      ui.allocDim = el.dataset.d;
+      renderAllocation();
+    },
+    'alloc-basis': (el) => {
+      ui.allocBasis = el.dataset.b === 'cost' ? 'cost' : 'value';
+      renderAllocation();
+    },
+    'alloc-pick': (el) => {
+      const i = Number(el.dataset.i);
+      allocPick(i);
+      const again = $$('#allocLegend .al-item').find((b) => Number(b.dataset.i) === i);
+      if (again) again.focus({ preventScroll: true });
     },
     'split-pos': (el) => openPosition(el.dataset.ticker),
     'expand-all': () => {
-      const tickers = calc.positions.map((p) => p.ticker);
-      const allOpen = tickers.every((tk) => ui.expanded.has(tk));
-      ui.expanded = allOpen ? new Set() : new Set(tickers);
+      // Acts on the rows shown (type filter + search), like the button's label.
+      const tickers = shownPositions().map((p) => p.ticker);
+      const allOpen = tickers.length > 0 && tickers.every((tk) => ui.expanded.has(tk));
+      tickers.forEach((tk) => (allOpen ? ui.expanded.delete(tk) : ui.expanded.add(tk)));
       renderPositionsTable();
     },
     'perf-range': (el) => {
@@ -4099,6 +4355,11 @@
       const key = e.target.dataset.input;
       if (key) {
         ui[key] = e.target.value;
+        // Typing in the positions search redraws only that table (not the charts above it).
+        if (key === 'posSearch') {
+          renderPositionsTable();
+          return;
+        }
         if (key === 'simPos') {
           ui.simQty = '';
           ui.simPrice = '';

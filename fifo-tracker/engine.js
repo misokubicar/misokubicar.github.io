@@ -751,6 +751,7 @@
       date: p.date,
       value: p.value,
       netInvested: p.netInvested,
+      dividend: p.dividend || 0,
       twr: baseIndex > 0 ? p.index / baseIndex - 1 : null,
       bench: benchBase && p.benchIndex > 0 ? p.benchIndex / benchBase - 1 : null,
     }));
