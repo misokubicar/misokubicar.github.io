@@ -325,6 +325,16 @@ main.wrap { display: flex; flex-direction: column; gap: 18px; padding-top: 22px;
 .rt tbody tr:hover td { background: rgba(255, 255, 255, 0.02); }
 .rt .num { text-align: right; }
 .rt.compact td { padding: 8px 12px; }
+/* Narrow boxes (dividends by country in the tax filing): label/value cards at every width */
+.rt.stack thead { display: none; }
+.rt.stack, .rt.stack tbody { display: block; }
+.rt.stack tr { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.rt.stack tbody tr:last-child { border-bottom: 0; }
+.rt.stack tbody tr:hover td { background: none; }
+.rt.stack td { display: flex; flex-direction: column; align-items: flex-start; padding: 0; border: 0; white-space: normal; min-width: 0; }
+.rt.stack td::before { content: attr(data-label); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 2px; }
+.rt.stack td.cell-head { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rt.stack td.cell-head::before { display: none; }
 .empty-row td { text-align: center !important; color: var(--ink-3); padding: 32px 16px !important; white-space: normal; }
 .cell-head { font-weight: 500; }
 .ticker { font-family: var(--font-mono); font-weight: 600; font-size: 12.5px; color: var(--ink); }

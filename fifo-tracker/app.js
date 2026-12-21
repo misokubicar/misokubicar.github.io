@@ -2680,7 +2680,7 @@
     const cfdSold = cfdList(calc.realized.filter((r) => r.year === f.year));
     const line = (label, value, cls, note) => `<div class="fl-row ${cls || ''}"><span>${esc(label)}${note ? `<small>${esc(note)}</small>` : ''}</span><strong>${esc(value)}</strong></div>`;
     const divRows = f.dividends.length
-      ? `<div class="table-wrap bordered"><table class="rt compact"><thead><tr><th>${esc(t('file.country'))}</th><th class="num">${esc(t('col.gross'))}</th><th class="num">${esc(t('col.withheld'))}</th><th class="num">${esc(t('col.net'))}</th><th class="num">${esc(t('col.topup'))}</th></tr></thead><tbody>${
+      ? `<div class="table-wrap bordered"><table class="rt compact stack"><thead><tr><th>${esc(t('file.country'))}</th><th class="num">${esc(t('col.gross'))}</th><th class="num">${esc(t('col.withheld'))}</th><th class="num">${esc(t('col.net'))}</th><th class="num">${esc(t('col.topup'))}</th></tr></thead><tbody>${
         f.dividends.map((d) => `<tr><td class="cell-head" data-label="${esc(t('file.country'))}">${esc(d.country === '??' ? t('sec.unknown') : countryName(d.country))}<span class="sub">${esc(plural('div.entries', d.count))}</span></td><td class="num" data-label="${esc(t('col.gross'))}">${esc(fmtEur(d.gross))}</td><td class="num" data-label="${esc(t('col.withheld'))}">${esc(fmtEur(d.tax))}</td><td class="num" data-label="${esc(t('col.net'))}">${esc(fmtEur(d.net))}</td><td class="num" data-label="${esc(t('col.topup'))}">${esc(fmtEur(d.topup))}</td></tr>`).join('')
       }</tbody></table></div>`
       : `<p class="muted small">${esc(t('div.empty'))}</p>`;
