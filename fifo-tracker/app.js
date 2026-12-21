@@ -88,7 +88,8 @@
     // ETF X-ray: funds split into the companies, sectors and countries inside them.
     allocLook: false,
     // Target weights by title or by asset class.
-    tgtBy: 'ticker',
+    tgtBy: '', // chosen by hand; empty = whichever list has targets
+    tickAll: false,
     // Open sale groups in the sales table (broker|ticker|date).
     saleOpen: new Set(),
     lotsBroker: 'ALL',
@@ -786,8 +787,12 @@
     updateDivTaxModeUi();
   }
 
+  // Scrolling is not animated for people who turned animations off.
+  const smooth = () => (window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth');
+
   function switchTab(tab, focus) {
     if (!TABS.includes(tab) || ((mode === 'demo' || isReadonly()) && tab === 'prices')) tab = 'overview';
+    const changed = ui.tab !== tab;
     ui.tab = tab;
     if (mode === 'full') safeSet(TAB_KEY, tab);
     $$('.tab').forEach((btn) => {
@@ -795,11 +800,33 @@
       btn.setAttribute('aria-selected', String(active));
       btn.tabIndex = active ? 0 : -1;
       if (active && focus) btn.focus();
+      // on a phone the row of tabs scrolls sideways: keep the chosen one in view
+      const row = btn.parentElement;
+      if (active) row.scrollLeft = btn.offsetLeft - (row.clientWidth - btn.offsetWidth) / 2;
     });
     $$('.panel').forEach((panel) => {
       panel.hidden = panel.id !== `panel-${tab}`;
     });
     renderTab(tab);
+    const top = $(`#panel-${tab}`).getBoundingClientRect().top;
+    const bar = $('.tabs').getBoundingClientRect().bottom;
+    if (changed && top < bar) window.scrollTo({ top: window.scrollY + top - bar - 12, behavior: 'instant' });
+  }
+
+  // Overview: the button of the section being read is marked (the last one at the end of the page).
+  let jumpedTo = '';
+  function spySections() {
+    if (ui.tab !== 'overview') return;
+    const line = $('#ovNav').getBoundingClientRect().bottom + 24;
+    const secs = $$('.ov-sec').filter((s) => !s.hidden);
+    const atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4 && window.scrollY > 0;
+    let now = '';
+    secs.forEach((s) => { if (s.getBoundingClientRect().top <= line) now = s.id; });
+    if (atEnd && secs.length) now = jumpedTo || secs[secs.length - 1].id;
+    $$('#ovNav .ov-jump').forEach((b) => {
+      if (`sec-${b.dataset.s}` === now) b.setAttribute('aria-current', 'true');
+      else b.removeAttribute('aria-current');
+    });
   }
 
   function renderTab(tab) {
@@ -1021,6 +1048,7 @@
     renderConcentration();
     renderTargets();
     renderPositionsTable();
+    spySections();
   }
 
   function renderOvHero(V, pts) {
@@ -1865,7 +1893,8 @@
         </div>`;
     }).join('');
     const open = look.whole.filter((w) => w.kind === 'etf').map((w) => w.ticker);
-    $('#concNote').textContent = t('conc.note') + (open.length ? ` ${t('conc.notSplit', { list: open.join(', ') })}` : '');
+    $('#concNote').hidden = !open.length;
+    $('#concNote').textContent = open.length ? t('conc.notSplit', { list: open.join(', ') }) : '';
     const over = rows.filter((r) => r.over);
     warn.hidden = !over.length;
     if (over.length) {
@@ -1881,13 +1910,16 @@
   // The deposit is stored in EUR; the USD view shows it converted.
   const depositRate = () => (viewCcy() === 'USD' ? usdPer(E.localTodayIso()) : 1);
 
+  // Titles when any has a target, else asset classes: three rows ready to be filled in.
+  const targetsBy = () => ui.tgtBy || (Object.keys(data.settings.targets.ticker).length ? 'ticker' : 'type');
+
   function renderTargets() {
     const V = view.calc;
     const card = $('#tgtCard');
     card.hidden = !V.positions.length;
     if (card.hidden) return;
-    const by = ui.tgtBy;
     const T = data.settings.targets;
+    const by = targetsBy();
     const set = T[by];
     $$('[data-action="tgt-by"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.b === by)));
     const groups = {};
@@ -1932,9 +1964,9 @@
           <td class="cell-head" data-label="${L(by === 'type' ? 'ov.al.type' : 'col.ticker')}">${by === 'type' ? `<strong>${esc(nameOf(r.key))}</strong>` : `<span class="ticker">${esc(r.key)}</span>${nameOf(r.key) ? `<span class="sub">${esc(nameOf(r.key))}</span>` : ''}`}</td>
           <td class="num" data-label="${L('tgt.now')}">${esc(fmtPct1(r.now))}</td>
           <td class="num" data-label="${L('tgt.target')}"><input class="price-input tgt-input" type="text" inputmode="decimal" data-change="tgt" data-k="${esc(r.key)}" value="${r.target ? esc(localNum(r.target)) : ''}" placeholder="—" aria-label="${esc(`${t('tgt.target')} ${by === 'type' ? nameOf(r.key) : r.key}`)}"${off} /></td>
-          <td class="num" data-label="${L('tgt.buy')}">${hasDeposit && r.buy > 0.005 ? `<strong class="gain">${esc(fmtM(r.buy))}</strong>${units ? `<span class="sub">${esc(units)}</span>` : ''}` : '—'}</td>
-          <td class="num" data-label="${L('tgt.after')}">${esc(hasDeposit ? fmtPct1(r.after) : '—')}</td>
-          <td class="num" data-label="${L('tgt.over')}">${over && plan.valid ? `<strong>${esc(fmtM(over))}</strong><span class="sub">${esc(sellFree > 0.005 ? t('tgt.free', { v: fmtM(sellFree) }) : t(r.cfd ? 'tgt.cfd' : 'tgt.noFree'))}</span>` : '—'}</td>
+          <td class="num t-buy${hasDeposit && r.buy > 0.005 ? '' : ' nil'}" data-label="${L('tgt.buy')}">${hasDeposit && r.buy > 0.005 ? `<strong class="gain">${esc(fmtM(r.buy))}</strong>${units ? `<span class="sub">${esc(units)}</span>` : ''}` : '—'}</td>
+          <td class="num t-after${hasDeposit ? '' : ' nil'}" data-label="${L('tgt.after')}">${esc(hasDeposit ? fmtPct1(r.after) : '—')}</td>
+          <td class="num t-over${over && plan.valid ? '' : ' nil'}" data-label="${L('tgt.over')}">${over && plan.valid ? `<strong>${esc(fmtM(over))}</strong><span class="sub">${esc(sellFree > 0.005 ? t('tgt.free', { v: fmtM(sellFree) }) : t(r.cfd ? 'tgt.cfd' : 'tgt.noFree'))}</span>` : '—'}</td>
         </tr>`;
     }).join('');
     const sumEl = $('#tgtSum');
@@ -2047,7 +2079,7 @@
           const lots = view.calc.openLots.filter((l) => l.ticker === p.ticker).sort((a, b) => a.date.localeCompare(b.date) || a.broker.localeCompare(b.broker));
           const open = ui.expanded.has(p.ticker);
           return `
-            <tr class="pos-row${open ? ' open' : ''}" data-action="toggle-pos" data-ticker="${esc(p.ticker)}" aria-expanded="${open}">
+            <tr class="pos-row${open ? ' open' : ''}" tabindex="0" data-action="toggle-pos" data-ticker="${esc(p.ticker)}" aria-expanded="${open}">
               <td class="cell-head" data-label="${L('col.ticker')}">
                 <span class="chev" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
                 <span class="ticker">${esc(p.ticker)}</span>${categoryBadge(p.ticker, p.brokers)}
@@ -2118,7 +2150,7 @@
     renderPositionsTable();
     const row = $$('#positionsBody .pos-row').find((r) => r.dataset.ticker === ticker);
     if (!row) return;
-    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    row.scrollIntoView({ behavior: smooth(), block: 'center' });
     row.classList.add('flash');
     setTimeout(() => row.classList.remove('flash'), 1600);
   }
@@ -2902,14 +2934,20 @@
   // Per-ticker performance (performance tab, works without price history)
   // ---------------------------------------------------------------------------
 
+  const TICK_ROWS = 12;
+
   function renderTickers() {
     $$('[data-action="tick-filter"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.f === ui.tickFilter)));
     const all = E.tickerPerformance(view.src.transactions, view.src.dividends, view.calc);
     $('#tickType').value = ui.tickType;
     const rows = all.filter((r) => (ui.tickFilter === 'ALL' || (ui.tickFilter === 'OPEN' ? r.open : !r.open)) && typeMatches(r.ticker, ui.tickType));
     const L = (k) => esc(t(k));
+    const cut = !ui.tickAll && rows.length > TICK_ROWS + 3;
+    const more = $('#tickMore');
+    more.hidden = !cut;
+    more.textContent = t('tick.more', { n: rows.length });
     $('#tickBody').innerHTML = rows.length
-      ? rows.map((r) => `
+      ? (cut ? rows.slice(0, TICK_ROWS) : rows).map((r) => `
           <tr>
             <td class="cell-head" data-label="${L('col.ticker')}"><span class="ticker">${esc(r.ticker)}</span>${r.brokers.map(brokerBadge).join('')}<span class="sub">${esc(r.open ? t('tick.isOpen') : t('tick.isClosed', { date: fmtDate(r.lastDate) }))}</span></td>
             <td class="num" data-label="${L('tick.bought')}">${esc(fmtM(r.bought))}</td>
@@ -3508,11 +3546,14 @@
       .sort((a, b) => (b.ts || 0) - (a.ts || 0));
     $('#txCount').textContent = plural('data.txCount', data.transactions.length);
     const L = (k) => esc(t(k));
+    // USD amount with the ECB rate, broker fee: under the amount on a computer, on their own line on a phone
+    const fxLine = (tx) => (tx.ccy ? `${tx.amountCcy} ${tx.ccy} · ECB ${formatter('qty').format(tx.fxRate)}` : '');
+    const feeLine = (tx) => (tx.feeEur ? t('fee', { v: fmtEur(tx.feeEur) }) : '');
     const shown = rows.slice(0, 500);
     $('#txBody').innerHTML = shown.length
       ? shown
         .map((tx) => `
-          <tr>
+          <tr${tx.type === 'SPLIT' ? ' class="is-split"' : ''}>
             <td class="cell-head" data-label="${L('col.date')}"><span class="ticker mobile-only">${esc(tx.ticker)}</span><span class="date-tag">${esc(fmtDate(tx.date))}</span></td>
             <td data-label="${L('col.broker')}">${brokerBadge(tx.broker)}</td>
             <td data-label="${L('col.type')}">${tx.type === 'SPLIT'
@@ -3521,10 +3562,9 @@
             <td class="hide-mobile" data-label="${L('col.ticker')}"><span class="ticker">${esc(tx.ticker)}</span></td>
             <td class="num" data-label="${L('col.qty')}">${esc(fmtQty(tx.qty))}</td>
             <td class="num" data-label="${L('col.priceShare')}">${tx.type === 'SPLIT' ? '—' : esc(fmtEur(tx.priceEur))}</td>
-            <td class="num strong" data-label="${L('col.amount')}">${tx.type === 'SPLIT' ? '—' : esc(fmtEur(tx.qty * tx.priceEur))}${tx.ccy
-              ? `<span class="sub" title="${esc(t('fx.title'))}">${esc(`${tx.amountCcy} ${tx.ccy} · ECB ${formatter('qty').format(tx.fxRate)}`)}</span>`
-              : ''}${tx.feeEur ? `<span class="sub">${esc(t('fee', { v: fmtEur(tx.feeEur) }))}</span>` : ''}</td>
+            <td class="num strong" data-label="${L('col.amount')}">${tx.type === 'SPLIT' ? '—' : esc(fmtEur(tx.qty * tx.priceEur))}${fxLine(tx) ? `<span class="sub hide-mobile" title="${esc(t('fx.title'))}">${esc(fxLine(tx))}</span>` : ''}${feeLine(tx) ? `<span class="sub hide-mobile">${esc(feeLine(tx))}</span>` : ''}</td>
             <td class="num" data-label="${L('col.action')}"><button type="button" class="btn btn-ghost btn-xs" data-action="delete-tx" data-id="${esc(tx.id)}">${esc(t('data.delete'))}</button></td>
+            ${fxLine(tx) || feeLine(tx) ? `<td class="mobile-only tx-extra">${esc([fxLine(tx), feeLine(tx)].filter(Boolean).join(' · '))}</td>` : ''}
           </tr>`)
         .join('')
       : emptyRow(8, 'data.empty');
@@ -4504,7 +4544,10 @@
       const tk = el.dataset.ticker;
       if (ui.expanded.has(tk)) ui.expanded.delete(tk);
       else ui.expanded.add(tk);
+      const focused = document.activeElement === el;
       renderPositionsTable();
+      const row = focused && $$('#positionsBody .pos-row').find((r) => r.dataset.ticker === tk);
+      if (row) row.focus({ preventScroll: true });
     },
     'toggle-sale': (el, e) => {
       if (e.target.closest('input, button, a')) return;
@@ -4529,7 +4572,7 @@
       const again = [...document.querySelectorAll('[data-action="pick-year"]')].find((r) => r.dataset.year === y);
       if (again) again.focus({ preventScroll: true });
       const card = $('#filingCard');
-      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (card) card.scrollIntoView({ behavior: smooth(), block: 'start' });
     },
     'alloc-dim': (el) => {
       ui.allocDim = el.dataset.d;
@@ -4547,9 +4590,9 @@
       ui.allocBasis = 'value';
       ui.allocOpen = `${el.dataset.d}:${el.dataset.key}`;
       renderAllocation();
-      $('.alloc-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      $('.alloc-card').scrollIntoView({ behavior: smooth(), block: 'start' });
     },
-    'conc-show': () => $('#concCard').scrollIntoView({ behavior: 'smooth', block: 'center' }),
+    'conc-show': () => $('#concCard').scrollIntoView({ behavior: smooth(), block: 'center' }),
     'tgt-by': (el) => {
       ui.tgtBy = el.dataset.b === 'type' ? 'type' : 'ticker';
       renderTargets();
@@ -4559,6 +4602,7 @@
       const k = $('#tgtAdd').value;
       const p = view.calc.positions.find((x) => x.ticker === k);
       if (!p) return;
+      ui.tgtBy = 'ticker';
       setTarget('ticker', k, Math.min(100, Math.max(1, Math.round(p.weightPct))));
       renderTargets();
       const input = $$('#tgtBody .tgt-input').find((x) => x.dataset.k === k);
@@ -4596,6 +4640,19 @@
     'ov-mode': (el) => {
       ui.ovMode = el.dataset.m === 'value' ? 'value' : 'twr';
       renderOverview();
+    },
+    'tick-more': () => {
+      ui.tickAll = true;
+      renderTickers();
+      const row = $$('#tickBody tr')[TICK_ROWS];
+      if (row) { row.tabIndex = -1; row.focus({ preventScroll: true }); }
+    },
+    'ov-jump': (el) => {
+      const s = el.dataset.s;
+      jumpedTo = `sec-${s}`;
+      $(`#secT-${s}`).focus({ preventScroll: true });
+      $(`#sec-${s}`).scrollIntoView({ behavior: smooth(), block: 'start' });
+      spySections();
     },
     'tick-filter': (el) => {
       ui.tickFilter = el.dataset.f;
@@ -4670,6 +4727,13 @@
   };
 
   function bindEvents() {
+    let spying = false;
+    ['wheel', 'touchmove', 'keydown'].forEach((ev) => window.addEventListener(ev, () => { jumpedTo = ''; }, { passive: true, capture: true }));
+    window.addEventListener('scroll', () => {
+      if (spying) return;
+      spying = true;
+      requestAnimationFrame(() => { spying = false; spySections(); });
+    }, { passive: true });
     document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
     ['pointerup', 'pointercancel'].forEach((k) => document.addEventListener(k, () => { pointerDown = false; }, true));
     document.addEventListener('click', (e) => {
@@ -4786,6 +4850,7 @@
       } else if (kind === 'tgt') {
         // Empty or 0 removes the target; anything that is not 0–100 is ignored.
         const val = el.value.trim() === '' ? 0 : E.parseNum(el.value);
+        ui.tgtBy = targetsBy(); // stay on this list even when its last target is cleared
         if (Number.isFinite(val) && val >= 0 && val <= 100) setTarget(ui.tgtBy, el.dataset.k, E.round(val, 2));
         redrawKeepingFocus(renderTargets);
       } else if (kind === 'tgt-deposit') {

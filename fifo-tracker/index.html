@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="My Tracker" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <meta property="og:title" content="FIFO Portfolio & Dividend Tracker" />
   <meta property="og:description" content="FIFO lots, the Slovak 1-year holding test and dividends for XTB and Trading 212 exports. Runs entirely in the browser." />
@@ -139,6 +139,15 @@
         <button type="button" class="alert conc-alert" id="ovConc" data-action="conc-show" hidden></button>
         <div class="alert" id="ovMissing" role="status" hidden></div>
 
+        <nav class="ov-nav" id="ovNav" data-i18n-aria="ov.sec.nav">
+          <button type="button" class="ov-jump" data-action="ov-jump" data-s="perf" data-i18n="ov.sec.perf"></button>
+          <button type="button" class="ov-jump" data-action="ov-jump" data-s="pos" data-i18n="ov.sec.pos"></button>
+          <button type="button" class="ov-jump" data-action="ov-jump" data-s="plan" data-i18n="ov.sec.plan"></button>
+          <button type="button" class="ov-jump" data-action="ov-jump" data-s="hist" data-i18n="ov.sec.hist"></button>
+        </nav>
+
+        <section class="ov-sec" id="sec-perf" aria-labelledby="secT-perf">
+        <h2 class="sec-title" id="secT-perf" tabindex="-1" data-i18n="ov.sec.perf"></h2>
         <article class="card">
           <header class="card-head ov-chart-head">
             <div>
@@ -172,81 +181,11 @@
         </article>
 
         <section class="ov-kpis" id="ovKpis" aria-label="KPI"></section>
-        <p class="note" data-i18n="ov.kpiNote"></p>
+        <details class="how"><summary data-i18n="how.twr"></summary><p data-i18n="ov.kpiNote"></p></details>
+        </section>
 
-        <article class="card flush" id="ovYearsCard">
-          <header class="card-head pad">
-            <div>
-              <h3 data-i18n="ov.years"></h3>
-              <p class="muted" data-i18n="ov.yearsSub"></p>
-            </div>
-          </header>
-          <div class="table-wrap">
-            <table class="rt">
-              <thead>
-                <tr>
-                  <th data-i18n="perf.year"></th>
-                  <th class="num" data-i18n="ov.y.profit"></th>
-                  <th class="num" data-i18n="ov.y.twr"></th>
-                  <th class="num" data-i18n="ov.y.bench"></th>
-                  <th class="num" data-i18n="ov.y.flow"></th>
-                  <th class="num" data-i18n="ov.y.invested"></th>
-                  <th class="num" data-i18n="ov.y.roc"></th>
-                </tr>
-              </thead>
-              <tbody id="ovYearsBody"></tbody>
-            </table>
-          </div>
-          <p class="note card-note" data-i18n="ov.yearsNote"></p>
-        </article>
-
-        <article class="card" id="ovMonthsCard">
-          <header class="card-head">
-            <div>
-              <h3 data-i18n="ov.months"></h3>
-              <p class="muted" data-i18n="ov.monthsSub"></p>
-            </div>
-          </header>
-          <div class="heatmap" id="ovMonths"></div>
-          <p class="note hm-note" data-i18n="ov.monthsNote"></p>
-        </article>
-
-        <div class="grid">
-          <article class="card span-7 flush">
-            <header class="card-head pad">
-              <div>
-                <h3 data-i18n="ov.trades"></h3>
-                <p class="muted" data-i18n="ov.tradesSub"></p>
-              </div>
-            </header>
-            <div class="table-wrap">
-              <table class="rt rt-tight trades">
-                <thead>
-                  <tr>
-                    <th data-i18n="ov.t.action"></th>
-                    <th data-i18n="col.ticker"></th>
-                    <th class="num" data-i18n="col.qty"></th>
-                    <th class="num tr-px" data-i18n="ov.t.price"></th>
-                    <th class="num" data-i18n="ov.t.total"></th>
-                    <th class="num" data-i18n="col.pl"></th>
-                    <th class="num" data-i18n="ov.t.date"></th>
-                  </tr>
-                </thead>
-                <tbody id="ovTradesBody"></tbody>
-              </table>
-            </div>
-          </article>
-          <article class="card span-5">
-            <header class="card-head">
-              <div>
-                <h3 data-i18n="ov.upcoming"></h3>
-                <p class="muted" data-i18n="ov.upcomingSub"></p>
-              </div>
-            </header>
-            <ul class="upcoming" id="upcomingList"></ul>
-          </article>
-        </div>
-
+        <section class="ov-sec" id="sec-pos" aria-labelledby="secT-pos">
+        <h2 class="sec-title" id="secT-pos" tabindex="-1" data-i18n="ov.sec.pos"></h2>
         <article class="card alloc-card">
           <header class="card-head">
             <div>
@@ -282,61 +221,12 @@
             <ul class="alloc-legend" id="allocLegend"></ul>
           </div>
           <div class="alloc-members" id="allocMembers"></div>
-          <p class="alloc-note" id="allocNote"></p>
-        </article>
-
-        <article class="card" id="concCard" hidden>
-          <header class="card-head">
-            <div>
-              <h3 data-i18n="conc.head"></h3>
-              <p class="muted" data-i18n="conc.sub"></p>
-            </div>
-          </header>
-          <div class="conc-grid" id="concBody"></div>
-          <p class="alloc-note" id="concNote"></p>
-        </article>
-
-        <article class="card flush" id="tgtCard" hidden>
-          <header class="card-head pad wrap-head">
-            <div>
-              <h3 data-i18n="tgt.head"></h3>
-              <p class="muted" data-i18n="tgt.sub"></p>
-            </div>
-            <div class="segmented" role="group" data-i18n-aria="tgt.head">
-              <button type="button" class="seg" data-action="tgt-by" data-b="ticker" data-i18n="ov.al.ticker"></button>
-              <button type="button" class="seg" data-action="tgt-by" data-b="type" data-i18n="ov.al.type"></button>
-            </div>
-          </header>
-          <div class="tgt-bar">
-            <label class="inline-label"><span id="tgtDepositLabel"></span>
-              <input type="text" inputmode="decimal" class="input" id="tgtDeposit" data-change="tgt-deposit" placeholder="500" /></label>
-            <div class="tgt-add" id="tgtAddBox">
-              <select class="input" id="tgtAdd" data-i18n-aria="tgt.pick"></select>
-              <button type="button" class="btn btn-secondary btn-sm" data-action="tgt-add" data-i18n="tgt.add"></button>
-            </div>
-          </div>
-          <div class="table-wrap" id="tgtTable">
-            <table class="rt rt-tight">
-              <thead>
-                <tr>
-                  <th data-i18n="ov.al.titleOrClass"></th>
-                  <th class="num" data-i18n="tgt.now"></th>
-                  <th class="num" data-i18n="tgt.target"></th>
-                  <th class="num" data-i18n="tgt.buy"></th>
-                  <th class="num" data-i18n="tgt.after"></th>
-                  <th class="num" data-i18n="tgt.over"></th>
-                </tr>
-              </thead>
-              <tbody id="tgtBody"></tbody>
-            </table>
-          </div>
-          <p class="tgt-sum" id="tgtSum" role="status"></p>
-          <p class="note card-note" data-i18n="tgt.note"></p>
+          <details class="how"><summary data-i18n="how.sum"></summary><p id="allocNote"></p></details>
         </article>
 
         <div class="grid">
           <article class="card span-12 flush">
-            <header class="card-head pad">
+            <header class="card-head pad pos-head">
               <div>
                 <h3 data-i18n="ov.positions"></h3>
                 <p class="muted" id="posSub"></p>
@@ -373,6 +263,137 @@
             </div>
           </article>
         </div>
+        </section>
+
+        <section class="ov-sec" id="sec-plan" aria-labelledby="secT-plan">
+        <h2 class="sec-title" id="secT-plan" tabindex="-1" data-i18n="ov.sec.plan"></h2>
+        <article class="card" id="concCard" hidden>
+          <header class="card-head">
+            <div>
+              <h3 data-i18n="conc.head"></h3>
+              <p class="muted" data-i18n="conc.sub"></p>
+            </div>
+          </header>
+          <div class="conc-grid" id="concBody"></div>
+          <p class="alloc-note" id="concNote" hidden></p>
+          <details class="how"><summary data-i18n="how.sum"></summary><p data-i18n="conc.note"></p></details>
+        </article>
+
+        <article class="card flush" id="tgtCard" hidden>
+          <header class="card-head pad wrap-head">
+            <div>
+              <h3 data-i18n="tgt.head"></h3>
+              <p class="muted" data-i18n="tgt.sub"></p>
+            </div>
+            <div class="segmented" role="group" data-i18n-aria="tgt.head">
+              <button type="button" class="seg" data-action="tgt-by" data-b="ticker" data-i18n="ov.al.ticker"></button>
+              <button type="button" class="seg" data-action="tgt-by" data-b="type" data-i18n="ov.al.type"></button>
+            </div>
+          </header>
+          <div class="tgt-bar">
+            <label class="inline-label"><span id="tgtDepositLabel"></span>
+              <input type="text" inputmode="decimal" class="input" id="tgtDeposit" data-change="tgt-deposit" placeholder="500" /></label>
+            <div class="tgt-add" id="tgtAddBox">
+              <select class="input" id="tgtAdd" data-i18n-aria="tgt.pick"></select>
+              <button type="button" class="btn btn-secondary btn-sm" data-action="tgt-add" data-i18n="tgt.add"></button>
+            </div>
+          </div>
+          <div class="table-wrap" id="tgtTable">
+            <table class="rt rt-tight tgt-tbl">
+              <thead>
+                <tr>
+                  <th data-i18n="ov.al.titleOrClass"></th>
+                  <th class="num" data-i18n="tgt.now"></th>
+                  <th class="num" data-i18n="tgt.target"></th>
+                  <th class="num" data-i18n="tgt.buy"></th>
+                  <th class="num" data-i18n="tgt.after"></th>
+                  <th class="num" data-i18n="tgt.over"></th>
+                </tr>
+              </thead>
+              <tbody id="tgtBody"></tbody>
+            </table>
+          </div>
+          <p class="tgt-sum" id="tgtSum" role="status"></p>
+          <details class="how how-pad"><summary data-i18n="how.sum"></summary><p data-i18n="tgt.note"></p></details>
+        </article>
+
+        <article class="card" id="upcomingCard">
+          <header class="card-head">
+            <div>
+              <h3 data-i18n="ov.upcoming"></h3>
+              <p class="muted" data-i18n="ov.upcomingSub"></p>
+            </div>
+          </header>
+          <ul class="upcoming up-cols" id="upcomingList"></ul>
+        </article>
+        </section>
+
+        <section class="ov-sec" id="sec-hist" aria-labelledby="secT-hist">
+        <h2 class="sec-title" id="secT-hist" tabindex="-1" data-i18n="ov.sec.hist"></h2>
+        <div class="grid">
+          <article class="card span-12 flush">
+            <header class="card-head pad">
+              <div>
+                <h3 data-i18n="ov.trades"></h3>
+                <p class="muted" data-i18n="ov.tradesSub"></p>
+              </div>
+            </header>
+            <div class="table-wrap">
+              <table class="rt rt-tight trades">
+                <thead>
+                  <tr>
+                    <th data-i18n="ov.t.action"></th>
+                    <th data-i18n="col.ticker"></th>
+                    <th class="num" data-i18n="col.qty"></th>
+                    <th class="num tr-px" data-i18n="ov.t.price"></th>
+                    <th class="num" data-i18n="ov.t.total"></th>
+                    <th class="num" data-i18n="col.pl"></th>
+                    <th class="num" data-i18n="ov.t.date"></th>
+                  </tr>
+                </thead>
+                <tbody id="ovTradesBody"></tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+
+        <article class="card flush" id="ovYearsCard">
+          <header class="card-head pad">
+            <div>
+              <h3 data-i18n="ov.years"></h3>
+              <p class="muted" data-i18n="ov.yearsSub"></p>
+            </div>
+          </header>
+          <div class="table-wrap">
+            <table class="rt">
+              <thead>
+                <tr>
+                  <th data-i18n="perf.year"></th>
+                  <th class="num" data-i18n="ov.y.profit"></th>
+                  <th class="num" data-i18n="ov.y.twr"></th>
+                  <th class="num" data-i18n="ov.y.bench"></th>
+                  <th class="num" data-i18n="ov.y.flow"></th>
+                  <th class="num" data-i18n="ov.y.invested"></th>
+                  <th class="num" data-i18n="ov.y.roc"></th>
+                </tr>
+              </thead>
+              <tbody id="ovYearsBody"></tbody>
+            </table>
+          </div>
+          <details class="how how-pad"><summary data-i18n="how.sum"></summary><p data-i18n="ov.yearsNote"></p></details>
+        </article>
+
+        <article class="card" id="ovMonthsCard">
+          <header class="card-head">
+            <div>
+              <h3 data-i18n="ov.months"></h3>
+              <p class="muted" data-i18n="ov.monthsSub"></p>
+            </div>
+          </header>
+          <div class="heatmap" id="ovMonths"></div>
+          <details class="how"><summary data-i18n="how.sum"></summary><p data-i18n="ov.monthsNote"></p></details>
+        </article>
+        </section>
       </section>
 
       <!-- Performance (TWR) -->
@@ -425,7 +446,7 @@
             </header>
             <div class="stat-row risk-stats" id="riskStats"></div>
             <div class="chart chart-md"><canvas id="chartDd"></canvas></div>
-            <p class="alloc-note" data-i18n="risk.note"></p>
+            <details class="how"><summary data-i18n="how.sum"></summary><p data-i18n="risk.note"></p></details>
           </article>
           <div class="grid">
             <article class="card span-7">
@@ -459,7 +480,7 @@
               </div>
             </article>
           </div>
-          <p class="note"><span data-i18n="perf.method"></span> <span id="perfSource"></span></p>
+          <details class="how"><summary data-i18n="how.sum"></summary><p><span data-i18n="perf.method"></span> <span id="perfSource"></span></p></details>
         </div>
         <article class="card flush" id="fxCard" hidden>
           <header class="card-head pad">
@@ -488,7 +509,7 @@
             </div>
             </details>
           </div>
-          <p class="note card-note" data-i18n="fxe.note"></p>
+          <details class="how how-pad"><summary data-i18n="how.sum"></summary><p data-i18n="fxe.note"></p></details>
         </article>
         <article class="card flush">
           <header class="card-head pad wrap-head">
@@ -524,6 +545,7 @@
               <tbody id="tickBody"></tbody>
             </table>
           </div>
+          <button type="button" class="btn btn-ghost btn-sm more-btn" id="tickMore" data-action="tick-more" hidden></button>
         </article>
       </section>
 
