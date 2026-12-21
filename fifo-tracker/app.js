@@ -1516,6 +1516,20 @@
       .sort((a, b) => b.date.localeCompare(a.date) || (Number(b.ts) || 0) - (Number(a.ts) || 0))
       .slice(0, 8);
     const L = (k) => esc(t(k));
+    // FIFO result of each sale (same records as the Sales tab), in the chosen currency
+    const sold = {};
+    for (const r of view.calc.realized) {
+      const s = (sold[r.sellId] = sold[r.sellId] || { pl: 0, cost: 0 });
+      s.pl += r.pl;
+      s.cost += r.buyValue;
+    }
+    const plCell = (tx) => {
+      if (tx.type !== 'SELL') return '';
+      const s = sold[tx.id];
+      if (!s) return '—';
+      const pct = s.cost > 0 ? `<span class="tr-plp">${esc(fmtPct((s.pl / s.cost) * 100, true))}</span>` : '';
+      return `<span class="${plClass(s.pl)}">${esc(fmtSignedM(s.pl))}</span>${pct}`;
+    };
     $('#ovTradesBody').innerHTML = txs.length
       ? txs.map((tx) => `
         <tr>
@@ -1524,9 +1538,10 @@
           <td class="num tr-qty" data-label="${L('col.qty')}">${esc(fmtQty(tx.qty))}<span class="tr-mob"> × ${esc(fmtM(tx.priceEur))}</span></td>
           <td class="num tr-px" data-label="${L('ov.t.price')}">${esc(fmtM(tx.priceEur))}</td>
           <td class="num strong tr-tot" data-label="${L('ov.t.total')}">${esc(fmtM(tx.qty * tx.priceEur))}</td>
+          <td class="num tr-pl${tx.type === 'SELL' ? '' : ' tr-none'}" data-label="${L('col.pl')}">${plCell(tx)}</td>
           <td class="num tr-date" data-label="${L('ov.t.date')}">${esc(fmtDate(tx.date))}</td>
         </tr>`).join('')
-      : emptyRow(6, 'ov.tradesEmpty');
+      : emptyRow(7, 'ov.tradesEmpty');
   }
 
   function renderUpcoming(V) {

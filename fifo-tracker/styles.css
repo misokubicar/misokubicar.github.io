@@ -574,7 +574,7 @@ main.wrap { display: flex; flex-direction: column; gap: 18px; padding-top: 22px;
   .rt td.cell-head { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; }
   .rt td.cell-head::before { display: none; }
   .rt td.cell-head .ticker { font-size: 14px; }
-  .rt td.cell-head .cat { margin-left: 0; }
+  .rt td.cell-head .cat { margin-left: 6px; }
   .rt .empty-row { display: block; }
   .rt .empty-row td { display: block; }
   .rt .empty-row td::before { display: none; }
@@ -765,9 +765,19 @@ tr[tabindex]:focus-visible { outline: 2px solid var(--focus, #6ea8fe); outline-o
   .hm-label, .hm-year { grid-column: span 2; }
 }
 .tr-mob { display: none; }
+.rt.trades td.tr-tk .broker { margin-left: 6px; }
+@media (min-width: 901px) and (max-width: 1200px) {
+  /* two-column dashboard row is narrow here: total + quantity are enough */
+  .rt.trades .tr-px { display: none; }
+}
+@media (min-width: 901px) and (max-width: 1000px) {
+  .rt.trades td, .rt.trades thead th { padding-left: 6px; padding-right: 6px; }
+}
+.rt.trades td.tr-pl { white-space: nowrap; line-height: 1.25; }
+.rt.trades .tr-plp { display: block; font-size: 12px; color: var(--ink-3); }
 @media (max-width: 760px) {
   /* Recent trades: one compact row per trade instead of a tall card */
-  .rt.trades tr { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "act tk tot" "act qty date"; gap: 2px 12px; padding: 10px 16px; align-items: center; }
+  .rt.trades tr { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "act tk tot" "act qty date" "act . pl"; gap: 2px 12px; padding: 10px 16px; align-items: center; }
   .rt.trades td::before { display: none; }
   .rt.trades td.tr-act { grid-area: act; grid-column: auto; }
   .rt.trades td.tr-tk { grid-area: tk; flex-direction: row; align-items: center; gap: 6px; }
@@ -776,6 +786,10 @@ tr[tabindex]:focus-visible { outline: 2px solid var(--focus, #6ea8fe); outline-o
   .rt.trades td.tr-tot { grid-area: tot; align-items: flex-end; }
   .rt.trades td.tr-date { grid-area: date; align-items: flex-end; color: var(--ink-3); font-size: 12px; }
   .rt.trades .tr-mob { display: inline; }
+  .rt.trades td.tr-pl { grid-area: pl; flex-direction: row; align-items: baseline; justify-content: flex-end; gap: 6px; font-size: 13px; }
+  .rt.trades td.tr-pl.tr-none { display: none; }
+  .rt.trades .tr-plp { display: inline; }
+  .rt.trades td.tr-tk .broker { margin-left: 0; }
 }
 
 /* Price and rate dates under the portfolio value */
@@ -819,6 +833,12 @@ tr[tabindex]:focus-visible { outline: 2px solid var(--focus, #6ea8fe); outline-o
 }
 .alloc-tab:hover { color: var(--ink); }
 .alloc-tab[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--series-1); font-weight: 600; }
+@media (max-width: 760px) {
+  /* all seven views visible on a phone: wrapped chips instead of a hidden scroll */
+  .alloc-tabs { flex-wrap: wrap; gap: 6px; overflow: visible; border-bottom: 0; }
+  .alloc-tab { margin: 0; padding: 6px 11px; border: 1px solid var(--border); border-radius: 999px; }
+  .alloc-tab[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+}
 .alloc-body { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 20px 28px; align-items: center; }
 .alloc-donut { position: relative; width: 210px; height: 210px; }
 .alloc-center {
