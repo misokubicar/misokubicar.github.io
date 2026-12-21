@@ -552,7 +552,11 @@
     });
     if (!txs.length) return null;
     const firstDate = txs[0].date;
-    let dates = history.dates.filter((d) => d >= firstDate && d <= today);
+    // Trade days are points of their own: with weekly prices a trade then still belongs to its
+    // own month and year (money in / out per calendar period). The TWR itself does not change:
+    // on a trade day the other holdings keep their last close, so the next point carries the move.
+    const tradeDays = new Set(txs.map((t) => t.date).filter((d) => d <= today));
+    let dates = Array.from(new Set([...history.dates.filter((d) => d >= firstDate && d <= today), ...tradeDays])).sort();
     if (!dates.length || dates[0] > firstDate) dates = [firstDate, ...dates];
     if (dates[dates.length - 1] < today) dates.push(today);
 
@@ -786,6 +790,59 @@
       });
     }
     return out.reverse();
+  }
+
+  /**
+   * Calendar months and years from TWR points (twrSeries().points).
+   * Each period starts at the last point before it; the very first period starts from nothing
+   * (value 0, index 1), exactly like yearlyReturns.
+   *   profit = value at the end − value at the start − money put in (buys − sales) + dividends
+   * so the profits of all periods add up to: last value − net money put in + all dividends.
+   *   returns { months: [row], years: [row] }, oldest first
+   *   row = { key, twr, bench, profit, flow, dividends, value, netInvested, partial }
+   */
+  function periodTable(points) {
+    if (!points || points.length < 2) return { months: [], years: [] };
+    const firstDate = points[0].date;
+    const lastDate = points[points.length - 1].date;
+    const monthEnd = (ym) => {
+      const [y, m] = ym.split('-').map(Number);
+      return `${ym}-${pad2(new Date(Date.UTC(y, m, 0)).getUTCDate())}`;
+    };
+    const group = (len) => {
+      const out = [];
+      let prev = null;
+      let i = 0;
+      while (i < points.length) {
+        const key = points[i].date.slice(0, len);
+        let j = i;
+        let div = 0;
+        while (j < points.length && points[j].date.slice(0, len) === key) {
+          div += Number(points[j].dividend) || 0;
+          j += 1;
+        }
+        const end = points[j - 1];
+        const start = prev || { value: 0, netInvested: 0, index: 1, benchIndex: points[i].benchIndex };
+        const flow = end.netInvested - start.netInvested;
+        const firstDay = len === 4 ? `${key}-01-01` : `${key}-01`;
+        const lastDay = len === 4 ? `${key}-12-31` : monthEnd(key);
+        out.push({
+          key,
+          twr: start.index > 0 && end.index > 0 ? end.index / start.index - 1 : null,
+          bench: start.benchIndex > 0 && end.benchIndex > 0 ? end.benchIndex / start.benchIndex - 1 : null,
+          profit: end.value - start.value - flow + div,
+          flow,
+          dividends: div,
+          value: end.value,
+          netInvested: end.netInvested,
+          partial: (!prev && firstDate > firstDay) || (j === points.length && lastDate < lastDay),
+        });
+        prev = end;
+        i = j;
+      }
+      return out;
+    };
+    return { months: group(7), years: group(4) };
   }
 
   // Google Sheet that produces the wide history table. Dates are written as ISO text
@@ -2118,6 +2175,7 @@
     periodView,
     annualize,
     yearlyReturns,
+    periodTable,
     historySheet,
     countryOf,
     currencyOf,

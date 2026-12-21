@@ -10,6 +10,8 @@
   const TAB_KEY = 'fifo-tracker:tab';
   const MODE_KEY = 'fifo-tracker:mode';
   const PROFILES_KEY = 'fifo-tracker:profiles';
+  const CCY_KEY = 'fifo-tracker:ccy';
+  const FX_USD_KEY = 'fifo-tracker:fx-usd';
   // The private link that switches a device to the full app (data still stays on that device).
   const APP_URL = 'https://misokubicar.github.io/fifo-tracker/?app=1';
   // Libraries from CDNs are pinned and checked (SRI): a changed file on the CDN is refused, never run.
@@ -61,6 +63,9 @@
 
   let data = emptyData();
   let calc = null;
+  // What the Overview and Performance tabs show: { calc, src, ccy }. In EUR it is `calc` itself;
+  // in USD a separate run of the same engine on data converted with ECB rates. Taxes always use `calc` (EUR).
+  let view = null;
   let storageWarned = false;
   let showAppWhenEmpty = false;
   // 'demo' = public showcase (generated data, nothing stored); 'full' = the real app on own devices.
@@ -90,6 +95,8 @@
     divTaxMode: 'EUR',
     tickFilter: 'ALL',
     perfRange: (() => { try { return localStorage.getItem('fifo-tracker:range') || 'MAX'; } catch (e) { return 'MAX'; } })(),
+    ccy: (() => { try { return localStorage.getItem('fifo-tracker:ccy') === 'USD' ? 'USD' : 'EUR'; } catch (e) { return 'EUR'; } })(),
+    ovMode: 'twr',
     filingYear: '',
     simPos: '',
     simQty: '',
@@ -145,6 +152,8 @@
     const opts = {
       eur: { style: 'currency', currency: 'EUR' },
       eur0: { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 },
+      usd: { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol' },
+      usd0: { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', maximumFractionDigits: 0 },
       num2: { minimumFractionDigits: 2, maximumFractionDigits: 2 },
       num1: { minimumFractionDigits: 1, maximumFractionDigits: 1 },
       qty: { maximumFractionDigits: 4 },
@@ -163,6 +172,11 @@
   const fmtEur = (v) => formatter('eur').format(Number(v) || 0);
   const fmtEur0 = (v) => formatter('eur0').format(Number(v) || 0);
   const fmtSignedEur = (v) => (v >= 0.005 ? '+' : '') + fmtEur(v);
+  // Money in the currency the Overview / Performance tabs are shown in (taxes keep fmtEur).
+  const viewCcy = () => (view ? view.ccy : 'EUR');
+  const fmtM = (v) => formatter(viewCcy() === 'USD' ? 'usd' : 'eur').format(Number(v) || 0);
+  const fmtM0 = (v) => formatter(viewCcy() === 'USD' ? 'usd0' : 'eur0').format(Number(v) || 0);
+  const fmtSignedM = (v) => (v >= 0.005 ? '+' : '') + fmtM(v);
   const fmtPct = (v, signed) => (signed && v >= 0.005 ? '+' : '') + formatter('num2').format(Number(v) || 0) + pctSuffix();
   const fmtPct1 = (v) => formatter('num1').format(Number(v) || 0) + pctSuffix();
   const fmtQty = (v) => formatter('qty').format(Number(v) || 0);
@@ -457,15 +471,16 @@
   // Calculation
   // ---------------------------------------------------------------------------
 
-  function compute() {
+  // `src` = data, or the same data converted to USD (usdData). Every amount in it is per its date.
+  function compute(src = data) {
     const today = E.localTodayIso();
-    const fifo = E.runFifo(data.transactions, data.prices, today);
-    const netDivs = sum(data.dividends, (d) => Number(d.netEur) || 0);
+    const fifo = E.runFifo(src.transactions, src.prices, today);
+    const netDivs = sum(src.dividends, (d) => Number(d.netEur) || 0);
     const ttmFrom = E.addDays(today, -365);
-    const ttm = sum(data.dividends.filter((d) => d.date > ttmFrom), (d) => Number(d.netEur) || 0);
-    const flows = E.cashFlows(data.transactions, data.dividends, fifo.summary.totalValue, today);
+    const ttm = sum(src.dividends.filter((d) => d.date > ttmFrom), (d) => Number(d.netEur) || 0);
+    const flows = E.cashFlows(src.transactions, src.dividends, fifo.summary.totalValue, today);
     const spanDays = flows.length ? E.daysBetween(flows[0].date, today) : 0;
-    const twr = E.twrSeries(data.transactions, data.dividends, data.history, data.prices, today);
+    const twr = E.twrSeries(src.transactions, src.dividends, src.history, src.prices, today);
     return {
       ...fifo,
       twr,
@@ -480,9 +495,218 @@
 
   function refresh() {
     calc = compute();
+    buildView();
     renderShell();
-    renderKpis();
+    renderPriceWarning();
     renderTab(ui.tab);
+    keepUsdFresh();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Display currency (EUR / USD). FIFO, taxes and dividends tax stay in EUR; USD only re-states
+  // the portfolio: every amount is converted with the ECB rate of its own day (a purchase at the
+  // purchase-day rate, a sale at the sale-day rate, a price at the rate of the price's day).
+  // ---------------------------------------------------------------------------
+
+  let usdFx = null; // { dates: [...], usd: [...] USD per 1 EUR, checked: 'YYYY-MM-DD' }
+  let usdLoading = null;
+
+  function loadUsdCache() {
+    try {
+      const v = JSON.parse(safeGet(FX_USD_KEY) || 'null');
+      if (!isPlainObject(v) || !Array.isArray(v.dates) || !Array.isArray(v.usd) || !v.dates.length || v.dates.length !== v.usd.length) return;
+      if (!v.dates.every((d, i) => isIsoDate(d) && Number(v.usd[i]) > 0 && (i === 0 || d > v.dates[i - 1]))) return;
+      usdFx = { dates: v.dates, usd: v.usd.map(Number), checked: isIsoDate(v.checked) ? v.checked : '', checkedAt: Number(v.checkedAt) || 0 };
+    } catch (e) {
+      /* broken cache: loaded again from the ECB */
+    }
+  }
+
+  // First day an amount has to be converted for (first trade or dividend).
+  function usdNeedFrom() {
+    let first = E.localTodayIso();
+    data.transactions.forEach((tx) => { if (tx.date < first) first = tx.date; });
+    data.dividends.forEach((d) => { if (d.date < first) first = d.date; });
+    return first;
+  }
+
+  // Rates cover the data when the first rate is no later than the first trade (or within a
+  // weekend / holiday after it: the ECB publishes on working days only).
+  function usdCovers() {
+    return Boolean(usdFx && usdFx.dates.length && E.daysBetween(usdFx.dates[0], usdNeedFrom()) >= -5);
+  }
+
+  // USD per 1 EUR on `date`: that day's ECB rate, or the last one before it.
+  function usdPer(date) {
+    const ds = usdFx.dates;
+    if (date <= ds[0]) return usdFx.usd[0];
+    let lo = 0;
+    let hi = ds.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (ds[mid] <= date) lo = mid;
+      else hi = mid - 1;
+    }
+    return usdFx.usd[lo];
+  }
+
+  // Rates are up to date when they were checked today and either hold the rate of the last
+  // working day or were checked less than 3 hours ago (the ECB publishes about 16:00 CET).
+  function usdFresh() {
+    const today = E.localTodayIso();
+    if (!usdCovers() || usdFx.checked !== today) return false;
+    const wd = new Date(`${today}T12:00:00Z`).getUTCDay();
+    const lastWorkday = wd === 0 ? E.addDays(today, -2) : wd === 6 ? E.addDays(today, -1) : today;
+    return usdFx.dates[usdFx.dates.length - 1] >= lastWorkday || Date.now() - (usdFx.checkedAt || 0) < 3 * 3600 * 1000;
+  }
+
+  // Loads / refreshes ECB USD rates. Resolves true when rates cover the data.
+  function ensureUsd() {
+    const today = E.localTodayIso();
+    if (usdFresh()) return Promise.resolve(true);
+    if (usdLoading) return usdLoading;
+    // A second check on the same day must really ask the ECB (not the in-memory copy).
+    const recheck = Boolean(usdFx && usdFx.checked === today);
+    usdLoading = (async () => {
+      try {
+        // Twice at most: a profile switch during the load can move the first trade earlier.
+        for (let round = 0; round < 2; round++) {
+          const need = usdNeedFrom();
+          await loadEcb('USD', E.addDays(need, -7), today, recheck && round === 0);
+          const fx = fxRates.USD;
+          if (fx && fx.dates.length) {
+            usdFx = { dates: fx.dates.slice(), usd: fx.eurPer.map((x) => 1 / x), checked: today, checkedAt: Date.now() };
+            // The public demo stores nothing; rates are public data, kept for offline use.
+            if (mode === 'full') safeSet(FX_USD_KEY, JSON.stringify(usdFx));
+          }
+          if (usdCovers() || usdNeedFrom() >= need) break;
+        }
+      } catch (e) {
+        console.warn(e);
+      } finally {
+        usdLoading = null;
+      }
+      return usdCovers();
+    })();
+    return usdLoading;
+  }
+
+  // The same data with every amount in USD (rate of the amount's own day).
+  function usdData(src) {
+    const today = E.localTodayIso();
+    const transactions = src.transactions.map((tx) => {
+      const k = usdPer(tx.date);
+      const out = { ...tx, priceEur: tx.priceEur * k };
+      if (Number.isFinite(tx.feeEur)) out.feeEur = tx.feeEur * k;
+      return out;
+    });
+    const dividends = src.dividends.map((d) => {
+      const k = usdPer(d.date);
+      return { ...d, grossEur: d.grossEur * k, taxEur: d.taxEur * k, netEur: d.netEur * k };
+    });
+    const prices = {};
+    Object.entries(src.prices || {}).forEach(([tk, p]) => {
+      if (typeof p === 'number') prices[tk] = p * usdPer(today);
+      else if (p && Number(p.eur) > 0) prices[tk] = { ...p, eur: p.eur * usdPer(p.at || today) };
+    });
+    let history = null;
+    if (src.history && src.history.dates) {
+      const ks = src.history.dates.map(usdPer);
+      const series = {};
+      Object.entries(src.history.series).forEach(([k, arr]) => {
+        series[k] = arr.map((v, i) => (v > 0 ? v * ks[i] : v));
+      });
+      history = { ...src.history, series };
+    }
+    return { ...src, transactions, dividends, prices, history };
+  }
+
+  function buildView() {
+    if (ui.ccy === 'USD' && usdCovers()) {
+      const src = usdData(data);
+      view = { calc: compute(src), src, ccy: 'USD' };
+    } else {
+      view = { calc, src: data, ccy: 'EUR' };
+    }
+  }
+
+  // Switches the display currency; USD needs ECB rates (cached on the device).
+  let ccyRequest = 0;
+  let ccyPending = false; // USD rates are loading after a click on USD
+  async function setCcy(c) {
+    const want = c === 'USD' ? 'USD' : 'EUR';
+    const request = ++ccyRequest;
+    ccyPending = false;
+    if (want === 'USD' && !usdCovers()) {
+      // Only USD waits for the rates; EUR stays clickable and cancels the switch.
+      ccyPending = true;
+      syncCcyButtons();
+      const ok = await ensureUsd();
+      if (request !== ccyRequest) {
+        syncCcyButtons();
+        return;
+      }
+      ccyPending = false;
+      if (!ok) {
+        syncCcyButtons();
+        toast(t('ccy.noRates'), 'error');
+        return;
+      }
+    }
+    ui.ccy = want;
+    if (mode === 'full') safeSet(CCY_KEY, ui.ccy);
+    buildView();
+    renderTab(ui.tab);
+    syncCcyButtons();
+    keepUsdFresh();
+  }
+
+  // USD chosen: refresh the rates in the background (at most once a day; after a failure
+  // not again for 10 minutes) and redraw when they change.
+  let usdFailedAt = 0;
+  function keepUsdFresh() {
+    if (ui.ccy !== 'USD' || usdLoading) return;
+    if (usdFresh()) return;
+    if (Date.now() - usdFailedAt < 10 * 60 * 1000) return;
+    const stamp = () => (usdFx ? `${usdFx.dates.length}|${usdFx.dates[usdFx.dates.length - 1]}` : '');
+    const before = stamp();
+    ensureUsd().then((ok) => {
+      if (!usdFx || usdFx.checked !== E.localTodayIso()) usdFailedAt = Date.now();
+      if (ok && ui.ccy === 'USD' && (stamp() !== before || view.ccy !== 'USD')) {
+        buildView();
+        renderTab(ui.tab);
+      }
+      syncCcyButtons();
+    });
+    syncCcyButtons();
+  }
+
+  // Line under the EUR / USD buttons: the rate used, "loading" or "could not load".
+  function ccyStatusText() {
+    if (viewCcy() === 'USD') {
+      const today = E.localTodayIso();
+      const ds = usdFx.dates.filter((d) => d <= today);
+      const at = ds.length ? ds[ds.length - 1] : usdFx.dates[0];
+      return t('ccy.note', { rate: localNum(E.round(usdPer(at), 4)), date: fmtDate(at) });
+    }
+    if (ccyPending || (ui.ccy === 'USD' && usdLoading)) return t('ccy.loading');
+    if (ui.ccy === 'USD') return t('ccy.fallback');
+    return '';
+  }
+
+  // Buttons on the Overview and Performance tabs follow the shown currency; USD is disabled
+  // while its rates load.
+  function syncCcyButtons() {
+    const busy = viewCcy() !== 'USD' && (ccyPending || (ui.ccy === 'USD' && Boolean(usdLoading)));
+    $$('[data-action="ccy"]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.c === viewCcy()));
+      if (b.dataset.c === 'USD') b.disabled = busy;
+    });
+    const txt = ccyStatusText();
+    $$('.ccy-status').forEach((el) => {
+      el.textContent = txt;
+      el.hidden = !txt;
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -592,35 +816,6 @@
     warn.hidden = false;
   }
 
-  function renderKpis() {
-    renderPriceWarning();
-    const s = calc.summary;
-    $('#kpiValue').textContent = fmtEur(s.totalValue);
-    $('#kpiValueSub').textContent = t('kpi.valueSub', { positions: plural('n.pos', calc.positions.length), lots: plural('n.lot', calc.openLots.length) });
-    $('#kpiCost').textContent = fmtEur(s.totalCost);
-
-    const un = $('#kpiUnrealized');
-    un.textContent = fmtSignedEur(s.unrealized);
-    setPl(un, s.unrealized);
-    const unPct = $('#kpiUnrealizedPct');
-    unPct.textContent = fmtPct(s.unrealizedPct, true);
-    setPl(unPct, s.unrealized);
-
-    const tot = $('#kpiTotal');
-    tot.textContent = fmtSignedEur(calc.totalReturn);
-    setPl(tot, calc.totalReturn);
-    $('#kpiTotalSub').textContent = calc.irr === null
-      ? t('kpi.totalSub')
-      : t('kpi.xirr', { v: fmtPct(calc.irr * 100, true) });
-    $('#kpiTotalSub').title = t('kpi.totalSub');
-
-    $('#kpiTaxFree').textContent = fmtEur(s.taxFreeValue);
-    $('#kpiTaxFreeSub').textContent = t('kpi.taxFreeSub', { pct: fmtPct1(s.taxFreePct) });
-
-    $('#kpiDividends').textContent = fmtEur(calc.netDivs);
-    $('#kpiDividendsSub').textContent = t('kpi.dividendsSub', { ttm: fmtEur(calc.ttm), yoc: fmtPct(calc.yoc) });
-  }
-
   // ---------------------------------------------------------------------------
   // Shared render bits
   // ---------------------------------------------------------------------------
@@ -663,9 +858,9 @@
     return `<tr class="empty-row"><td colspan="${cols}">${esc(t(key))}</td></tr>`;
   }
 
-  function plCell(label, value, pct) {
+  function plCell(label, value, pct, fm = fmtSignedEur) {
     const pctLine = pct === undefined ? '' : `<span class="sub ${plClass(value)}">${esc(fmtPct(pct, true))}</span>`;
-    return `<td class="num" data-label="${esc(label)}"><span class="${plClass(value)} strong">${esc(fmtSignedEur(value))}</span>${pctLine}</td>`;
+    return `<td class="num" data-label="${esc(label)}"><span class="${plClass(value)} strong">${esc(fm(value))}</span>${pctLine}</td>`;
   }
 
   function statusFree(dateIso) {
@@ -778,58 +973,206 @@
   // Tab: Overview
   // ---------------------------------------------------------------------------
 
+  // Percent of a fraction (0.12 → "+12,00 %"); '—' when unknown.
+  const pctOr = (v, signed = true) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : fmtPct(v * 100, signed));
+  // Net money put in: purchases − sale proceeds (the same quantity the TWR value chart uses).
+  const netInvestedOf = (txs) => sum(txs.filter((tx) => tx.type === 'BUY' || tx.type === 'SELL'), (tx) => (tx.type === 'BUY' ? 1 : -1) * tx.qty * tx.priceEur);
+  const twrPoints = (V) => (V.twr && V.twr.points.length > 1 ? V.twr.points : null);
+
+
   function renderOverview() {
-    const { positions, summary } = calc;
-
-    // Allocation: top 10 + "Other"
-    const top = positions.slice(0, 10);
-    const rest = positions.slice(10);
-    const labels = top.map((p) => p.ticker);
-    const weights = top.map((p) => E.round(p.weightPct, 2));
-    const values = top.map((p) => p.marketValue);
-    if (rest.length) {
-      labels.push(t('ov.other'));
-      weights.push(E.round(sum(rest, (p) => p.weightPct), 2));
-      values.push(sum(rest, (p) => p.marketValue));
-    }
-    horizontalBars(
-      'chartAlloc',
-      labels.length ? labels : [t('noData')],
-      weights.length ? weights : [0],
-      (c) => ` ${fmtPct(c.parsed.x)} · ${fmtEur(values[c.dataIndex] || 0)}`,
-      (v) => `${v}${pctSuffix()}`,
-      (i, probe) => {
-        // Only real positions are clickable; "Other" is a sum of many. probe = hover check only.
-        if (!top[i]) return false;
-        if (!probe) openPosition(top[i].ticker);
-        return true;
-      }
-    );
-
+    const V = view.calc;
+    const pts = twrPoints(V);
+    renderOvHero(V, pts);
+    renderOvChart(V, pts);
+    renderOvKpis(V, pts);
+    renderOvPeriods(pts);
+    renderOvTrades();
+    renderUpcoming(V);
+    renderAllocation(V);
     renderSplits();
+    renderPositionsTable();
+  }
 
-    // Upcoming exemptions
-    const upcoming = calc.openLots.filter((l) => !l.isFree).sort((a, b) => a.daysLeft - b.daysLeft).slice(0, 5);
-    $('#upcomingList').innerHTML = upcoming.length
-      ? upcoming
-        .map((l) => `
-          <li>
-            <div class="up-main">
-              <span class="ticker">${esc(l.ticker)}</span>${brokerBadge(l.broker)}
-              <span class="sub">${esc(fmtQty(l.remaining))} ${esc(t('sh'))} · ${esc(fmtEur(l.marketValue))}</span>
-            </div>
-            <div class="up-when">
-              <strong>${esc(fmtDate(l.taxFreeFrom))}</strong>
-              <span class="sub">${esc(t('ov.inDays', { n: l.daysLeft }))}</span>
-            </div>
-            <div class="up-bar" aria-hidden="true"><span style="width:${Math.min(100, Math.round((l.daysHeld / 366) * 100))}%"></span></div>
-          </li>`)
-        .join('')
-      : `<li class="up-empty">${esc(t(calc.openLots.length ? 'ov.upcomingEmpty' : 'lots.empty'))}</li>`;
+  function renderOvHero(V, pts) {
+    const s = V.summary;
+    syncCcyButtons();
+    $('#ovValue').textContent = fmtM(s.totalValue);
+    const change = $('#ovTwr');
+    if (pts) {
+      const total = pts[pts.length - 1].index - 1;
+      change.textContent = pctOr(total);
+      change.className = `ov-change ${plClass(total)}`;
+      $('#ovTwrSub').textContent = t('ov.sinceStart', { date: fmtDate(pts[0].date) });
+    } else {
+      change.textContent = fmtSignedM(V.totalReturn);
+      change.className = `ov-change ${plClass(V.totalReturn)}`;
+      $('#ovTwrSub').textContent = t('kpi.totalSub');
+    }
+    $('#ovMeta').textContent = t('kpi.valueSub', { positions: plural('n.pos', V.positions.length), lots: plural('n.lot', V.openLots.length) });
+    renderOvFresh(V);
 
-    // Invested capital over time
-    const series = E.investedSeries(data.transactions, calc.realized, calc.today);
-    makeChart('chartInvested', {
+    const miss = $('#ovMissing');
+    const held = new Set(V.positions.map((p) => p.ticker));
+    const missHeld = pts ? V.twr.missing.filter((tk) => held.has(tk)) : [];
+    miss.hidden = !missHeld.length;
+    miss.textContent = missHeld.length ? t('perf.missing', { list: missHeld.join(', ') }) : '';
+  }
+
+  // "Prices as of ..." under the value: date and source of every held title's price and the
+  // ECB rate in use, oldest first; stale prices (last trade or older than 3 days) are marked.
+  function renderOvFresh(V) {
+    const box = $('#ovFresh');
+    if (!V.positions.length) {
+      box.hidden = true;
+      return;
+    }
+    const today = E.localTodayIso();
+    const rows = V.positions
+      .map((p) => ({ tk: p.ticker, src: p.priceSrc, at: p.priceAt || '', age: p.priceAt ? E.daysBetween(p.priceAt, today) : null }))
+      .sort((a, b) => a.at.localeCompare(b.at) || a.tk.localeCompare(b.tk));
+    const stale = (r) => r.src === 'trade' || r.age === null || r.age > 3;
+    const dated = rows.filter((r) => r.at);
+    const newest = dated.length ? dated[dated.length - 1].at : '';
+    const nOk = rows.filter((r) => !stale(r)).length;
+    const ageText = (r) => (r.age === null ? '' : r.age <= 0 ? t('fresh.today') : r.age === 1 ? t('fresh.yesterday') : t('fresh.days', { n: r.age }));
+    let fxAt = '';
+    if (usdFx && usdFx.dates.length) {
+      const ds = usdFx.dates.filter((d) => d <= today);
+      fxAt = ds.length ? ds[ds.length - 1] : usdFx.dates[0];
+    }
+    $('#ovFreshSum').innerHTML = `${esc(t('fresh.sum', { date: newest ? fmtDate(newest) : '—' }))} <span class="${nOk === rows.length ? 'good' : 'warn'}">${esc(t('fresh.ok', { ok: nOk, all: rows.length }))}</span>${fxAt ? ` · ${esc(t('fresh.fx', { date: fmtDate(fxAt) }))}` : ''}`;
+    const fxRow = fxAt
+      ? `<li class="fx"><span class="ticker">EUR/USD</span><span>ECB</span><span>${esc(fmtDate(fxAt))}</span><span>${esc(t('fresh.rate', { rate: localNum(E.round(usdPer(fxAt), 4)) }))}</span></li>`
+      : '';
+    $('#ovFreshList').innerHTML = rows
+      .map((r) => `<li class="${stale(r) ? 'stale' : ''}"><span class="ticker">${esc(r.tk)}</span><span>${esc(t(`price.src.${r.src}`))}</span><span>${esc(r.at ? fmtDate(r.at) : '—')}</span><span>${esc(ageText(r))}</span></li>`)
+      .join('') + fxRow;
+    box.hidden = false;
+  }
+
+  // Chart period (shared by the Overview and Performance tabs): validates the choice, syncs
+  // every period button and returns the rebased points of that period.
+  function pickPeriod(pts, today) {
+    const first = pts[0].date;
+    const starts = {};
+    PERF_RANGES.forEach((k) => { starts[k] = E.periodStart(k, today); });
+    if (!PERF_RANGES.includes(ui.perfRange) || (ui.perfRange !== 'MAX' && !(starts[ui.perfRange] > first))) ui.perfRange = 'MAX';
+    $$('[data-action="perf-range"]').forEach((b) => {
+      const k = b.dataset.r;
+      b.disabled = k !== 'MAX' && !(starts[k] > first);
+      b.setAttribute('aria-pressed', String(k === ui.perfRange));
+    });
+    return E.periodView(pts, ui.perfRange === 'MAX' ? null : starts[ui.perfRange]);
+  }
+
+  // "Portfolio +75 % · Benchmark +25 % · Difference +50 p. b. · dates" line above a chart.
+  function periodSummary(period) {
+    // Per-year figures only for periods longer than a year (the 1Y period is already one year).
+    const perA = (v, fromIso) => (ui.perfRange !== '1Y' && v !== null && fromIso ? E.annualize(v, fromIso, period.to) : null);
+    const okNum = (v) => v !== null && v !== undefined && Number.isFinite(v);
+    // A benchmark with a shorter history than the period is not comparable.
+    const benchShort = Boolean(period.benchFrom && period.benchFrom > period.from);
+    const diffPp = (a, b) => (okNum(a) && okNum(b) && !benchShort ? `${fmtPct((a - b) * 100, true).replace(pctSuffix(), '')} ${t('unit.pp')}` : '—');
+    const pPa = perA(period.twr, period.from);
+    const bPa = perA(period.bench, period.benchFrom);
+    const ppItem = (label, v, pa, cls) => `
+      <span class="pp-item"><span class="pp-label">${esc(label)}</span><strong class="${cls}">${esc(v)}</strong>${pa === null ? '' : `<span class="pp-sub">${esc(t('perf.pa', { v: pctOr(pa) }))}</span>`}</span>`;
+    return [
+      ppItem(t('perf.portfolio'), pctOr(period.twr), pPa, okNum(period.twr) ? plClass(period.twr) : ''),
+      ppItem(`${t('perf.benchmark')} (${benchLabel()})`, pctOr(period.bench), bPa, ''),
+      ppItem(t('perf.diff'), diffPp(period.twr, period.bench), null, okNum(period.twr) && okNum(period.bench) && !benchShort ? plClass(period.twr - period.bench) : ''),
+      `<span class="pp-item pp-dates">${esc(fmtDate(period.from))} – ${esc(fmtDate(period.to))}${benchShort ? ` · ${esc(t('perf.benchFrom', { date: fmtDate(period.benchFrom) }))}` : ''}</span>`,
+    ].join('');
+  }
+
+  // Line chart of one period: kind 'twr' = portfolio vs benchmark in %, 'value' = value vs money put in.
+  function perfChart(id, period, kind) {
+    const shown = thin(period.points, 420);
+    const labels = shown.map((p) => fmtDate(p.date));
+    // Every measured point is drawn as a dot while there are few of them (shorter periods).
+    const dot = shown.length <= 80 ? 2.5 : shown.length <= 160 ? 1.5 : 0;
+    const narrow = window.matchMedia('(max-width: 640px)').matches;
+    const lineDs = (label, values, color, fill, dots = false) => ({
+      label,
+      data: values,
+      borderColor: color,
+      backgroundColor: fill || color,
+      borderWidth: 2,
+      pointRadius: dots ? dot : 0,
+      pointBackgroundColor: color,
+      pointBorderWidth: 0,
+      pointHoverRadius: 4,
+      pointHoverBorderColor: cssVar('--surface'),
+      pointHoverBorderWidth: 2,
+      fill: Boolean(fill),
+      tension: 0,
+      spanGaps: true,
+    });
+    const lineOptions = (fmtY, fmtTick = fmtY) => ({
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 250 },
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: true, position: 'top', align: 'start', labels: { color: cssVar('--ink-2'), boxWidth: 10, boxHeight: 10, usePointStyle: true, pointStyle: 'rectRounded' } },
+        tooltip: { ...tooltipBase(), displayColors: true, callbacks: { label: (c) => ` ${c.dataset.label}: ${fmtY(c.parsed.y)}` } },
+      },
+      scales: {
+        // Denser grid: a vertical line per date label, more steps on the value axis, a stronger 0 line.
+        x: { grid: { display: true, color: cssVar('--grid'), drawTicks: false }, border: { color: cssVar('--axis') }, ticks: { maxTicksLimit: narrow ? 5 : 12, maxRotation: 0, padding: 6 } },
+        y: {
+          grid: { color: (c) => (c.tick && c.tick.value === 0 ? cssVar('--axis') : cssVar('--grid')), lineWidth: (c) => (c.tick && c.tick.value === 0 ? 1.5 : 1) },
+          border: { display: false },
+          ticks: { callback: (v, i, ticks) => fmtTick(v, ticks), maxTicksLimit: narrow ? 7 : 11 },
+        },
+      },
+    });
+    // Percent ticks: as many decimals as the step needs (1 → 0, 0.5 → 1, 0.05 → 2).
+    const pctTick = (v, ticks) => {
+      const step = ticks && ticks.length > 1 ? Math.abs(ticks[1].value - ticks[0].value) : 1;
+      const dec = Math.min(3, (String(Number(step.toFixed(6))).split('.')[1] || '').length);
+      return `${localNum(E.round(v, dec))}${pctSuffix()}`;
+    };
+    if (kind === 'twr') {
+      const sets = [lineDs(t('perf.portfolio'), shown.map((p) => (p.twr === null ? null : E.round(p.twr * 100, 2))), cssVar('--series-1'), null, true)];
+      if (shown.some((p) => p.bench !== null)) sets.push(lineDs(`${t('perf.benchmark')} (${benchLabel()})`, shown.map((p) => (p.bench === null ? null : E.round(p.bench * 100, 2))), cssVar('--series-2'), null, true));
+      makeChart(id, { type: 'line', data: { labels, datasets: sets }, options: lineOptions((v) => fmtPct(v, true), pctTick) });
+      return;
+    }
+    makeChart(id, {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [
+          lineDs(t('perf.value'), shown.map((p) => E.round(p.value, 2)), cssVar('--series-1'), cssVar('--series-1-fill')),
+          lineDs(t('perf.invested'), shown.map((p) => E.round(p.netInvested, 2)), cssVar('--ink-3')),
+        ],
+      },
+      options: lineOptions((v) => fmtM0(v)),
+    });
+  }
+
+  function renderOvChart(V, pts) {
+    $('#ovModeSeg').hidden = !pts;
+    $('#ovRangeSeg').hidden = !pts;
+    $('#ovPeriod').hidden = !pts;
+    $('#ovNoHistory').hidden = Boolean(pts);
+    if (pts) {
+      $$('[data-action="ov-mode"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.m === ui.ovMode)));
+      const twr = ui.ovMode !== 'value';
+      $('#ovChartTitle').textContent = t(twr ? 'perf.chartTwr' : 'perf.chartValue');
+      $('#ovChartSub').textContent = t(twr ? 'perf.chartTwrSub' : 'perf.chartValueSub');
+      const period = pickPeriod(pts, V.today);
+      $('#ovPeriod').innerHTML = periodSummary(period);
+      perfChart('chartOv', period, twr ? 'twr' : 'value');
+      return;
+    }
+    // Without price history: money invested in open positions over time.
+    $('#ovChartTitle').textContent = t('ov.invested');
+    $('#ovChartSub').textContent = t('ov.investedSub');
+    const series = E.investedSeries(view.src.transactions, V.realized, V.today);
+    makeChart('chartOv', {
       type: 'line',
       data: {
         labels: series.map((p) => fmtMonth(p.month)),
@@ -855,30 +1198,194 @@
         interaction: { mode: 'index', intersect: false },
         plugins: {
           legend: { display: false },
-          tooltip: { ...tooltipBase(), callbacks: { label: (c) => ` ${fmtEur(c.parsed.y)}` } },
+          tooltip: { ...tooltipBase(), callbacks: { label: (c) => ` ${fmtM(c.parsed.y)}` } },
         },
         scales: {
           x: { grid: { display: false }, border: { color: cssVar('--axis') }, ticks: { maxTicksLimit: 8, maxRotation: 0 } },
-          y: { beginAtZero: true, grid: { color: cssVar('--grid') }, border: { display: false }, ticks: { callback: (v) => fmtEur0(v), maxTicksLimit: 5 } },
+          y: { beginAtZero: true, grid: { color: cssVar('--grid') }, border: { display: false }, ticks: { callback: (v) => fmtM0(v), maxTicksLimit: 5 } },
         },
       },
     });
+  }
 
-    renderPositionsTable();
+  function renderOvKpis(V, pts) {
+    const s = V.summary;
+    const total = pts ? pts[pts.length - 1].index - 1 : null;
+    const first = pts ? pts[0].date : null;
+    const last = pts ? pts[pts.length - 1].date : null;
+    const pa = pts ? E.annualize(total, first, last) : null;
+    const years = pts ? E.daysBetween(first, last) / 365.25 : 0;
+    const bench = pts && pts.some((p) => p.benchIndex > 0) ? pts[pts.length - 1].benchIndex - 1 : null;
+    const net = netInvestedOf(view.src.transactions);
+    const divYield = s.totalValue > 0 ? (V.ttm / s.totalValue) * 100 : null;
+
+    const cls = (v) => (v === null || v === undefined || !Number.isFinite(v) ? '' : plClass(v));
+    const tile = (label, value, sub, c = '') => `
+      <article class="kpi">
+        <span class="kpi-label">${esc(label)}</span>
+        <strong class="kpi-value ${c}">${esc(value)}</strong>
+        <span class="kpi-sub">${esc(sub)}</span>
+      </article>`;
+    const need = t('ov.k.needHistory');
+    $('#ovKpis').innerHTML = [
+      tile(t('ov.k.cost'), fmtM(s.totalCost), t('ov.k.costSub')),
+      tile(t('ov.k.net'), fmtM(net), t('ov.k.netSub')),
+      tile(t('kpi.unrealized'), fmtSignedM(s.unrealized), t('ov.k.unrealSub', { v: fmtPct(s.unrealizedPct, true) }), plClass(s.unrealized)),
+      tile(t('ov.k.realized'), fmtSignedM(s.realizedPL), t('ov.k.realizedSub'), plClass(s.realizedPL)),
+      tile(t('kpi.dividends'), fmtM(V.netDivs), t('ov.k.divSub', { v: fmtM(V.ttm) })),
+      tile(t('ov.k.yield'), divYield === null ? '—' : fmtPct(divYield), t('ov.k.yieldSub', { v: fmtPct(V.yoc) })),
+      // No % here: P/L of positions sold long ago over the cost of what is held now can be huge.
+      // The return in % is the TWR / XIRR tiles below.
+      tile(t('kpi.total'), fmtSignedM(V.totalReturn), t('kpi.totalSub'), plClass(V.totalReturn)),
+      tile(t('kpi.taxFree'), fmtM(s.taxFreeValue), t('kpi.taxFreeSub', { pct: fmtPct1(s.taxFreePct) })),
+      tile(t('perf.total'), pctOr(total), pts ? t('perf.since', { date: fmtDate(first) }) : need, cls(total)),
+      tile(t('ov.k.twrPa'), pctOr(pa), pa !== null ? t('ov.k.cagr', { n: localNum(E.round(years, 1)) }) : pts ? t('ov.k.underYear') : need, cls(pa)),
+      tile(t('ov.k.mwr'), pctOr(V.irr), V.irr === null ? t('ov.k.mwrShort') : t('ov.k.mwrSub'), cls(V.irr)),
+      tile(t('perf.bench'), pctOr(bench), bench !== null ? t('perf.benchSub', { s: benchLabel() }) : pts ? t('ov.k.needBench') : need, ''),
+    ].join('');
+  }
+
+  // Money result of one period: "+38 764 €" (whole units from 100 up).
+  const fmtProfit = (v) => (v >= 0.005 ? '+' : '') + (Math.abs(v) >= 100 ? fmtM0(v) : fmtM(v));
+  // TWR with one decimal; small non-zero values with two so they do not read as 0.
+  const fmtPctShort = (v) => {
+    const x = v * 100;
+    const ax = Math.abs(x);
+    // 1 decimal; tiny non-zero values get 2 or 3 so they never read as "-0,0 %".
+    const dec = ax >= 0.05 ? 1 : ax >= 0.005 ? 2 : 3;
+    if (Number(ax.toFixed(dec)) === 0) return `${formatter('num1').format(0)}${pctSuffix()}`;
+    const txt = new Intl.NumberFormat(ui.lang === 'sk' ? 'sk-SK' : 'en-GB', { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(x);
+    return (x > 0 ? '+' : '') + txt + pctSuffix();
+  };
+
+  function renderOvPeriods(pts) {
+    $('#ovYearsCard').hidden = !pts;
+    $('#ovMonthsCard').hidden = !pts;
+    if (!pts) return;
+    const tab = E.periodTable(pts);
+    const star = (p) => (p.partial ? '*' : '');
+    $('#ovYearsBody').innerHTML = tab.years.slice().reverse().map((y) => {
+      const roc = y.netInvested > 0.005 ? y.profit / y.netInvested : null;
+      return `
+        <tr>
+          <td class="cell-head" data-label="${esc(t('perf.year'))}"><strong>${esc(y.key)}${star(y)}</strong></td>
+          <td class="num" data-label="${esc(t('ov.y.profit'))}"><span class="${plClass(y.profit)} strong">${esc(fmtProfit(y.profit))}</span></td>
+          <td class="num" data-label="${esc(t('ov.y.twr'))}"><span class="${y.twr === null ? '' : plClass(y.twr)}">${esc(y.twr === null ? '—' : fmtPctShort(y.twr))}</span></td>
+          <td class="num" data-label="${esc(t('ov.y.bench'))}">${esc(y.bench === null ? '—' : fmtPctShort(y.bench))}</td>
+          <td class="num" data-label="${esc(t('ov.y.flow'))}">${esc(fmtM0(y.flow))}</td>
+          <td class="num" data-label="${esc(t('ov.y.invested'))}">${esc(fmtM0(y.netInvested))}</td>
+          <td class="num" data-label="${esc(t('ov.y.roc'))}"><span class="${roc === null ? '' : plClass(roc)}">${esc(roc === null ? '—' : fmtPctShort(roc))}</span></td>
+        </tr>`;
+    }).join('');
+
+    const monthName = (mm) => formatter('month').format(new Date(E.isoMs(`2000-${mm}-01`))).replace('.', '');
+    const MONTHS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
+    const byKey = {};
+    tab.months.forEach((m) => { byKey[m.key] = m; });
+    const tint = (r) => {
+      if (r === null || Math.abs(r) < 0.00005) return '';
+      const a = (0.06 + Math.min(1, Math.abs(r) / 0.1) * 0.34).toFixed(3);
+      return ` style="background:${r > 0 ? `rgba(16, 185, 129, ${a})` : `rgba(248, 113, 113, ${a})`}"`;
+    };
+    const cell = (p, label, extra = '') => (p
+      ? `<div class="hm-cell${extra}"${tint(p.twr)} title="${esc(`${label}: ${p.twr === null ? '—' : fmtPct(p.twr * 100, true)} · ${fmtSignedM(p.profit)}`)}">
+          <span class="hm-m">${esc(label)}</span>
+          <strong class="${p.twr === null ? '' : plClass(p.twr)}">${esc(p.twr === null ? '—' : fmtPctShort(p.twr))}${star(p)}</strong>
+          <span class="hm-amt">${esc(fmtProfit(p.profit))}</span>
+        </div>`
+      : `<div class="hm-cell hm-empty${extra}" aria-hidden="true"><span class="hm-m">${esc(label)}</span></div>`);
+    const head = `<div class="hm-row hm-head" aria-hidden="true"><div></div>${MONTHS.map((mm) => `<div>${esc(monthName(mm))}</div>`).join('')}<div>${esc(t('ov.yearCol'))}</div></div>`;
+    $('#ovMonths').innerHTML = head + tab.years.slice().reverse().map((y) => `
+      <div class="hm-row">
+        <div class="hm-label">${esc(y.key)}</div>
+        ${MONTHS.map((mm) => cell(byKey[`${y.key}-${mm}`], monthName(mm))).join('')}
+        ${cell(y, t('ov.yearCol'), ' hm-year')}
+      </div>`).join('');
+  }
+
+  function renderOvTrades() {
+    const txs = view.src.transactions
+      .filter((tx) => tx.type === 'BUY' || tx.type === 'SELL')
+      .sort((a, b) => b.date.localeCompare(a.date) || (Number(b.ts) || 0) - (Number(a.ts) || 0))
+      .slice(0, 8);
+    const L = (k) => esc(t(k));
+    $('#ovTradesBody').innerHTML = txs.length
+      ? txs.map((tx) => `
+        <tr>
+          <td class="cell-head tr-act" data-label="${L('ov.t.action')}"><span class="act ${tx.type === 'BUY' ? 'act-buy' : 'act-sell'}">${L(tx.type === 'BUY' ? 'ov.t.buy' : 'ov.t.sell')}</span></td>
+          <td class="tr-tk" data-label="${L('col.ticker')}"><span class="ticker">${esc(tx.ticker)}</span>${brokerBadge(tx.broker)}</td>
+          <td class="num tr-qty" data-label="${L('col.qty')}">${esc(fmtQty(tx.qty))}<span class="tr-mob"> × ${esc(fmtM(tx.priceEur))}</span></td>
+          <td class="num tr-px" data-label="${L('ov.t.price')}">${esc(fmtM(tx.priceEur))}</td>
+          <td class="num strong tr-tot" data-label="${L('ov.t.total')}">${esc(fmtM(tx.qty * tx.priceEur))}</td>
+          <td class="num tr-date" data-label="${L('ov.t.date')}">${esc(fmtDate(tx.date))}</td>
+        </tr>`).join('')
+      : emptyRow(6, 'ov.tradesEmpty');
+  }
+
+  function renderUpcoming(V) {
+    const upcoming = V.openLots.filter((l) => !l.isFree).sort((a, b) => a.daysLeft - b.daysLeft).slice(0, 5);
+    $('#upcomingList').innerHTML = upcoming.length
+      ? upcoming
+        .map((l) => `
+          <li>
+            <div class="up-main">
+              <span class="ticker">${esc(l.ticker)}</span>${brokerBadge(l.broker)}
+              <span class="sub">${esc(fmtQty(l.remaining))} ${esc(t('sh'))} · ${esc(fmtM(l.marketValue))}</span>
+            </div>
+            <div class="up-when">
+              <strong>${esc(fmtDate(l.taxFreeFrom))}</strong>
+              <span class="sub">${esc(t('ov.inDays', { n: l.daysLeft }))}</span>
+            </div>
+            <div class="up-bar" aria-hidden="true"><span style="width:${Math.min(100, Math.round((l.daysHeld / 366) * 100))}%"></span></div>
+          </li>`)
+        .join('')
+      : `<li class="up-empty">${esc(t(V.openLots.length ? 'ov.upcomingEmpty' : 'lots.empty'))}</li>`;
+  }
+
+  // Allocation: top 10 + "Other"
+  function renderAllocation(V) {
+    const positions = V.positions;
+    const top = positions.slice(0, 10);
+    const rest = positions.slice(10);
+    const labels = top.map((p) => p.ticker);
+    const weights = top.map((p) => E.round(p.weightPct, 2));
+    const values = top.map((p) => p.marketValue);
+    if (rest.length) {
+      labels.push(t('ov.other'));
+      weights.push(E.round(sum(rest, (p) => p.weightPct), 2));
+      values.push(sum(rest, (p) => p.marketValue));
+    }
+    horizontalBars(
+      'chartAlloc',
+      labels.length ? labels : [t('noData')],
+      weights.length ? weights : [0],
+      (c) => ` ${fmtPct(c.parsed.x)} · ${fmtM(values[c.dataIndex] || 0)}`,
+      (v) => `${v}${pctSuffix()}`,
+      (i, probe) => {
+        // Only real positions are clickable; "Other" is a sum of many. probe = hover check only.
+        if (!top[i]) return false;
+        if (!probe) openPosition(top[i].ticker);
+        return true;
+      }
+    );
   }
 
   function renderPositionsTable() {
-    const positions = calc.positions.filter((p) => typeMatches(p.ticker, ui.posType));
+    const positions = view.calc.positions.filter((p) => typeMatches(p.ticker, ui.posType));
     $('#posType').value = ui.posType;
-    $('#posCount').textContent = `${positions.length} · ${fmtEur(sum(positions, (p) => p.marketValue))}`;
+    $('#posCount').textContent = `${positions.length} · ${fmtM(sum(positions, (p) => p.marketValue))}`;
     const L = (k) => esc(t(k));
+    // Prices are typed in EUR; the USD view only shows them.
+    const usd = viewCcy() === 'USD';
+    $('#posPriceTh').textContent = t('col.priceCcy', { c: usd ? '$' : '€' });
+    $('#posSub').textContent = t(usd ? 'ov.positionsSubUsd' : 'ov.positionsSub');
     $('#positionsBody').innerHTML = positions.length
       ? positions
         .map((p) => {
           const srcLabel = t(`price.src.${p.priceSrc}`);
           const srcDate = p.priceAt ? ` · ${fmtDate(p.priceAt)}` : '';
           const exemptCls = p.taxFreePct >= 99.95 ? 'good' : p.taxFreePct > 0 ? 'warn' : 'muted';
-          const lots = calc.openLots.filter((l) => l.ticker === p.ticker).sort((a, b) => a.date.localeCompare(b.date) || a.broker.localeCompare(b.broker));
+          const lots = view.calc.openLots.filter((l) => l.ticker === p.ticker).sort((a, b) => a.date.localeCompare(b.date) || a.broker.localeCompare(b.broker));
           const open = ui.expanded.has(p.ticker);
           return `
             <tr class="pos-row${open ? ' open' : ''}" data-action="toggle-pos" data-ticker="${esc(p.ticker)}" aria-expanded="${open}">
@@ -889,14 +1396,14 @@
               </td>
               <td data-label="${L('col.broker')}"><span class="badges">${p.brokers.map(brokerBadge).join('')}</span></td>
               <td class="num" data-label="${L('col.qty')}">${esc(fmtQty(p.qty))}</td>
-              <td class="num" data-label="${L('col.avgCost')}">${esc(fmtEur(p.avgCost))}</td>
+              <td class="num" data-label="${L('col.avgCost')}">${esc(fmtM(p.avgCost))}</td>
               <td class="num" data-label="${L('col.price')}">
-                <input class="price-input" type="text" inputmode="decimal"${isReadonly() || mode === 'demo' ? ' disabled' : ''} value="${esc(localNum(E.round(p.currentPrice, 4)))}"
-                  data-change="price" data-ticker="${esc(p.ticker)}" aria-label="${esc(`${t('col.price')} ${p.ticker}`)}" />
+                ${usd ? `<span class="price-usd">${esc(fmtM(p.currentPrice))}</span>` : `<input class="price-input" type="text" inputmode="decimal"${isReadonly() || mode === 'demo' ? ' disabled' : ''} value="${esc(localNum(E.round(p.currentPrice, 4)))}"
+                  data-change="price" data-ticker="${esc(p.ticker)}" aria-label="${esc(`${t('col.price')} ${p.ticker}`)}" />`}
                 <span class="sub">${esc(srcLabel + srcDate)}</span>
               </td>
-              <td class="num strong" data-label="${L('col.value')}">${esc(fmtEur(p.marketValue))}</td>
-              ${plCell(t('col.pl'), p.unrealized, p.unrealizedPct)}
+              <td class="num strong" data-label="${L('col.value')}">${esc(fmtM(p.marketValue))}</td>
+              ${plCell(t('col.pl'), p.unrealized, p.unrealizedPct, fmtSignedM)}
               <td class="num" data-label="${L('col.weight')}">${esc(fmtPct(p.weightPct))}</td>
               <td class="num" data-label="${L('col.exempt')}"><span class="${exemptCls} strong">${esc(fmtPct(p.taxFreePct))}</span></td>
             </tr>${open ? lotDetailRow(lots, p.ticker) : ''}`;
@@ -916,10 +1423,10 @@
         <div class="lot">
           <div class="lot-date"><strong>${esc(fmtDate(l.date))}</strong>${brokerBadge(l.broker)}${l.buys > 1 ? `<span class="sub">${esc(t(pluralKey('pos.buys', l.buys), { n: l.buys }))}</span>` : ''}</div>
           <div class="lot-cell" data-label="${L('col.qty')}">${esc(fmtQty(l.remaining))} ${esc(t('sh'))}</div>
-          <div class="lot-cell" data-label="${L('col.costShare')}">${esc(fmtEur(l.priceEur))}</div>
-          <div class="lot-cell" data-label="${L('pos.invested')}">${esc(fmtEur(l.costBasis))}</div>
-          <div class="lot-cell strong" data-label="${L('col.value')}">${esc(fmtEur(l.marketValue))}</div>
-          <div class="lot-cell" data-label="${L('col.pl')}"><span class="${plClass(l.unrealized)} strong">${esc(fmtSignedEur(l.unrealized))}</span> <span class="${plClass(l.unrealized)} small">${esc(fmtPct(l.unrealizedPct, true))}</span></div>
+          <div class="lot-cell" data-label="${L('col.costShare')}">${esc(fmtM(l.priceEur))}</div>
+          <div class="lot-cell" data-label="${L('pos.invested')}">${esc(fmtM(l.costBasis))}</div>
+          <div class="lot-cell strong" data-label="${L('col.value')}">${esc(fmtM(l.marketValue))}</div>
+          <div class="lot-cell" data-label="${L('col.pl')}"><span class="${plClass(l.unrealized)} strong">${esc(fmtSignedM(l.unrealized))}</span> <span class="${plClass(l.unrealized)} small">${esc(fmtPct(l.unrealizedPct, true))}</span></div>
           <div class="lot-cell lot-held" data-label="${L('col.held')}">
             <span>${esc(t('days', { n: l.daysHeld }))}</span>
             <div class="progress ${l.isFree ? 'done' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><span style="width:${progress}%"></span></div>
@@ -935,7 +1442,7 @@
 
   // Overview splits. Every group can be opened to show the positions in it.
   function renderSplits() {
-    const { positions, summary } = calc;
+    const { positions, summary } = view.calc;
     const total = summary.totalValue;
     $('#typeSplit').innerHTML = groupedSplit(positions, total, (p) => typeOf(p.ticker), (k) => t(`type.${k}`), 'type');
 
@@ -944,7 +1451,7 @@
     const byBroker = {};
     const free = [];
     const waiting = [];
-    calc.openLots.forEach((l) => {
+    view.calc.openLots.forEach((l) => {
       (byBroker[l.broker] = byBroker[l.broker] || []).push({ ticker: l.ticker, value: l.marketValue });
       (l.isFree ? free : waiting).push({ ticker: l.ticker, value: l.marketValue });
     });
@@ -994,7 +1501,7 @@
 
   function splitMembers(part, total) {
     const posBy = {};
-    calc.positions.forEach((p) => { posBy[p.ticker] = p; });
+    view.calc.positions.forEach((p) => { posBy[p.ticker] = p; });
     const rows = part.members.map((m) => {
       const p = posBy[m.ticker];
       const name = (data.meta[m.ticker] && data.meta[m.ticker].name) || '';
@@ -1002,7 +1509,7 @@
       return `
         <li><button type="button" class="lg-member" data-action="split-pos" data-ticker="${esc(m.ticker)}" title="${esc(`${t('ov.openPos')} · ${t('ov.ofGroup', { v: fmtPct1((m.value / part.value) * 100) })}`)}">
           <span class="lg-mname"><span class="ticker">${esc(m.ticker)}</span>${name ? `<span class="sub">${esc(name)}</span>` : ''}</span>
-          <span class="lg-mnum"><strong>${esc(fmtEur(m.value))}</strong><span class="sub">${esc(fmtPct1((m.value / total) * 100))}${pl === null || pl === undefined ? '' : ` · <span class="${plClass(pl)}">${esc(fmtPct(pl, true))}</span>`}</span></span>
+          <span class="lg-mnum"><strong>${esc(fmtM(m.value))}</strong><span class="sub">${esc(fmtPct1((m.value / total) * 100))}${pl === null || pl === undefined ? '' : ` · <span class="${plClass(pl)}">${esc(fmtPct(pl, true))}</span>`}</span></span>
         </button></li>`;
     }).join('');
     return `<ul class="lg-members">${rows}</ul>`;
@@ -1032,7 +1539,7 @@
             <span class="lg-icon">${icon(p.icon)}</span>
             <span class="lg-label">${esc(p.label)} <span class="lg-count">${esc(String(p.members.length))}</span></span>
             <span class="lg-value">${esc(fmtPct1((p.value / total) * 100))}</span>
-            <span class="lg-sub">${esc(fmtEur(p.value))}</span>
+            <span class="lg-sub">${esc(fmtM(p.value))}</span>
             <span class="chev">${chev}</span>
           </button>
           ${open ? splitMembers(p, total) : ''}
@@ -1044,7 +1551,7 @@
           ${icon(p.icon)}
           <span class="lg-label">${esc(p.label)}</span>
           <span class="lg-value">${esc(fmtPct1((p.value / total) * 100))}</span>
-          <span class="lg-sub">${esc(fmtEur(p.value))}</span>
+          <span class="lg-sub">${esc(fmtM(p.value))}</span>
         </li>`;
       })
       .join('');
@@ -1085,8 +1592,10 @@
   const benchLabel = () => (data.history && data.history.source === 'av' ? data.av.bench : data.settings.benchSymbol);
 
   function renderPerformance() {
+    syncCcyButtons();
     renderTickers();
-    const tw = calc.twr;
+    const V = view.calc;
+    const tw = V.twr;
     const ready = Boolean(tw && tw.points.length > 1);
     $('#perfSetup').hidden = ready;
     $('#perfContent').hidden = !ready;
@@ -1097,11 +1606,11 @@
     const pts = tw.points;
     const first = pts[0].date;
     const last = pts[pts.length - 1].date;
-    const year = calc.today.slice(0, 4);
+    const year = V.today.slice(0, 4);
     const total = pts[pts.length - 1].index - 1;
     const pa = E.annualize(total, first, last);
     const ytd = E.periodReturn(pts, `${year}-01-01`);
-    const y1 = E.periodReturn(pts, E.addDays(calc.today, -365));
+    const y1 = E.periodReturn(pts, E.addDays(V.today, -365));
     const hasBench = pts.some((p) => p.benchIndex > 0);
     const benchTotal = hasBench ? pts[pts.length - 1].benchIndex - 1 : null;
     // Same rule as the YTD chart period (works when the benchmark starts during the year).
@@ -1120,13 +1629,13 @@
       stat(t('perf.y1'), pctOrDash(y1), t('perf.y1Sub'), y1),
       stat(t('perf.bench'), pctOrDash(benchTotal), t('perf.benchSub', { s: benchLabel() }), benchTotal),
       stat(t('perf.dd'), pctOrDash(tw.maxDrawdown, false), t('perf.ddSub'), tw.maxDrawdown < -0.0001 ? -1 : 0),
-      stat(t('perf.xirr'), calc.irr === null ? '—' : pctOrDash(calc.irr), t('perf.xirrSub'), calc.irr),
+      stat(t('perf.xirr'), V.irr === null ? '—' : pctOrDash(V.irr), t('perf.xirrSub'), V.irr),
     ].join('');
 
     const miss = $('#perfMissing');
     const loading = avHistoryProgress();
     // Sold positions are skipped on purpose unless their download is switched on.
-    const held = new Set(calc.positions.map((p) => p.ticker));
+    const held = new Set(V.positions.map((p) => p.ticker));
     const soldOff = avActive() && !data.av.sold && data.history && data.history.source === 'av';
     const missSold = soldOff ? tw.missing.filter((tk) => !held.has(tk)) : [];
     const missHeld = tw.missing.filter((tk) => !missSold.includes(tk));
@@ -1137,94 +1646,10 @@
     miss.textContent = missText;
 
     // Chosen period (1M … 10Y, MAX): both lines start at 0 % on its first day.
-    const starts = {};
-    PERF_RANGES.forEach((k) => { starts[k] = E.periodStart(k, calc.today); });
-    if (!PERF_RANGES.includes(ui.perfRange) || (ui.perfRange !== 'MAX' && !(starts[ui.perfRange] > first))) ui.perfRange = 'MAX';
-    $$('[data-action="perf-range"]').forEach((b) => {
-      const k = b.dataset.r;
-      b.disabled = k !== 'MAX' && !(starts[k] > first);
-      b.setAttribute('aria-pressed', String(k === ui.perfRange));
-    });
-    const period = E.periodView(pts, ui.perfRange === 'MAX' ? null : starts[ui.perfRange]);
-    // Per-year figures only for periods longer than a year (the 1Y period is already one year).
-    const perA = (v, fromIso) => (ui.perfRange !== '1Y' && v !== null && fromIso ? E.annualize(v, fromIso, period.to) : null);
-    const okNum = (v) => v !== null && v !== undefined && Number.isFinite(v);
-    // A benchmark with a shorter history than the period is not comparable.
-    const benchShort = Boolean(period.benchFrom && period.benchFrom > period.from);
-    const diffPp = (a, b) => (okNum(a) && okNum(b) && !benchShort ? `${fmtPct((a - b) * 100, true).replace(pctSuffix(), '')} ${t('unit.pp')}` : '—');
-    const pPa = perA(period.twr, period.from);
-    const bPa = perA(period.bench, period.benchFrom);
-    const ppItem = (label, v, pa, cls) => `
-      <span class="pp-item"><span class="pp-label">${esc(label)}</span><strong class="${cls}">${esc(v)}</strong>${pa === null ? '' : `<span class="pp-sub">${esc(t('perf.pa', { v: pctOrDash(pa) }))}</span>`}</span>`;
-    $('#perfPeriod').innerHTML = [
-      ppItem(t('perf.portfolio'), pctOrDash(period.twr), pPa, okNum(period.twr) ? plClass(period.twr) : ''),
-      ppItem(`${t('perf.benchmark')} (${benchLabel()})`, pctOrDash(period.bench), bPa, ''),
-      ppItem(t('perf.diff'), diffPp(period.twr, period.bench), null, okNum(period.twr) && okNum(period.bench) && !benchShort ? plClass(period.twr - period.bench) : ''),
-      `<span class="pp-item pp-dates">${esc(fmtDate(period.from))} – ${esc(fmtDate(period.to))}${benchShort ? ` · ${esc(t('perf.benchFrom', { date: fmtDate(period.benchFrom) }))}` : ''}</span>`,
-    ].join('');
-
-    const view = thin(period.points, 420);
-    const labels = view.map((p) => fmtDate(p.date));
-    // Every measured point is drawn as a dot while there are few of them (shorter periods).
-    const dot = view.length <= 80 ? 2.5 : view.length <= 160 ? 1.5 : 0;
-    const narrow = window.matchMedia('(max-width: 640px)').matches;
-    const lineDs = (label, values, color, fill, dots = false) => ({
-      label,
-      data: values,
-      borderColor: color,
-      backgroundColor: fill || color,
-      borderWidth: 2,
-      pointRadius: dots ? dot : 0,
-      pointBackgroundColor: color,
-      pointBorderWidth: 0,
-      pointHoverRadius: 4,
-      pointHoverBorderColor: cssVar('--surface'),
-      pointHoverBorderWidth: 2,
-      fill: Boolean(fill),
-      tension: 0,
-      spanGaps: true,
-    });
-    const lineOptions = (fmtY, fmtTick = fmtY) => ({
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: { duration: 250 },
-      interaction: { mode: 'index', intersect: false },
-      plugins: {
-        legend: { display: true, position: 'top', align: 'start', labels: { color: cssVar('--ink-2'), boxWidth: 10, boxHeight: 10, usePointStyle: true, pointStyle: 'rectRounded' } },
-        tooltip: { ...tooltipBase(), displayColors: true, callbacks: { label: (c) => ` ${c.dataset.label}: ${fmtY(c.parsed.y)}` } },
-      },
-      scales: {
-        // Denser grid: a vertical line per date label, more steps on the value axis, a stronger 0 line.
-        x: { grid: { display: true, color: cssVar('--grid'), drawTicks: false }, border: { color: cssVar('--axis') }, ticks: { maxTicksLimit: narrow ? 5 : 12, maxRotation: 0, padding: 6 } },
-        y: {
-          grid: { color: (c) => (c.tick && c.tick.value === 0 ? cssVar('--axis') : cssVar('--grid')), lineWidth: (c) => (c.tick && c.tick.value === 0 ? 1.5 : 1) },
-          border: { display: false },
-          ticks: { callback: (v, i, ticks) => fmtTick(v, ticks), maxTicksLimit: narrow ? 7 : 11 },
-        },
-      },
-    });
-    // Percent ticks: as many decimals as the step needs (1 → 0, 0.5 → 1, 0.05 → 2).
-    const pctTick = (v, ticks) => {
-      const step = ticks && ticks.length > 1 ? Math.abs(ticks[1].value - ticks[0].value) : 1;
-      const dec = Math.min(3, (String(Number(step.toFixed(6))).split('.')[1] || '').length);
-      return `${localNum(E.round(v, dec))}${pctSuffix()}`;
-    };
-
-    const twrSets = [lineDs(t('perf.portfolio'), view.map((p) => (p.twr === null ? null : E.round(p.twr * 100, 2))), cssVar('--series-1'), null, true)];
-    if (view.some((p) => p.bench !== null)) twrSets.push(lineDs(`${t('perf.benchmark')} (${benchLabel()})`, view.map((p) => (p.bench === null ? null : E.round(p.bench * 100, 2))), cssVar('--series-2'), null, true));
-    makeChart('chartTwr', { type: 'line', data: { labels, datasets: twrSets }, options: lineOptions((v) => fmtPct(v, true), pctTick) });
-
-    makeChart('chartValue', {
-      type: 'line',
-      data: {
-        labels,
-        datasets: [
-          lineDs(t('perf.value'), view.map((p) => E.round(p.value, 2)), cssVar('--series-1'), cssVar('--series-1-fill')),
-          lineDs(t('perf.invested'), view.map((p) => E.round(p.netInvested, 2)), cssVar('--ink-3')),
-        ],
-      },
-      options: lineOptions((v) => fmtEur0(v)),
-    });
+    const period = pickPeriod(pts, V.today);
+    $('#perfPeriod').innerHTML = periodSummary(period);
+    perfChart('chartTwr', period, 'twr');
+    perfChart('chartValue', period, 'value');
 
     const years = E.yearlyReturns(pts);
     $('#perfYearsBody').innerHTML = years
@@ -1939,7 +2364,7 @@
 
   function renderTickers() {
     $$('[data-action="tick-filter"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.f === ui.tickFilter)));
-    const all = E.tickerPerformance(data.transactions, data.dividends, calc);
+    const all = E.tickerPerformance(view.src.transactions, view.src.dividends, view.calc);
     $('#tickType').value = ui.tickType;
     const rows = all.filter((r) => (ui.tickFilter === 'ALL' || (ui.tickFilter === 'OPEN' ? r.open : !r.open)) && typeMatches(r.ticker, ui.tickType));
     const L = (k) => esc(t(k));
@@ -1947,11 +2372,11 @@
       ? rows.map((r) => `
           <tr>
             <td class="cell-head" data-label="${L('col.ticker')}"><span class="ticker">${esc(r.ticker)}</span>${r.brokers.map(brokerBadge).join('')}<span class="sub">${esc(r.open ? t('tick.isOpen') : t('tick.isClosed', { date: fmtDate(r.lastDate) }))}</span></td>
-            <td class="num" data-label="${L('tick.bought')}">${esc(fmtEur(r.bought))}</td>
-            <td class="num" data-label="${L('tick.realized')}"><span class="${plClass(r.realized)}">${esc(fmtSignedEur(r.realized))}</span></td>
-            <td class="num" data-label="${L('tick.unrealized')}"><span class="${plClass(r.unrealized)}">${esc(r.open ? fmtSignedEur(r.unrealized) : '—')}</span></td>
-            <td class="num" data-label="${L('tick.dividends')}">${esc(r.dividends ? fmtEur(r.dividends) : '—')}</td>
-            <td class="num" data-label="${L('tick.total')}"><span class="${plClass(r.total)} strong">${esc(fmtSignedEur(r.total))}</span></td>
+            <td class="num" data-label="${L('tick.bought')}">${esc(fmtM(r.bought))}</td>
+            <td class="num" data-label="${L('tick.realized')}"><span class="${plClass(r.realized)}">${esc(fmtSignedM(r.realized))}</span></td>
+            <td class="num" data-label="${L('tick.unrealized')}"><span class="${plClass(r.unrealized)}">${esc(r.open ? fmtSignedM(r.unrealized) : '—')}</span></td>
+            <td class="num" data-label="${L('tick.dividends')}">${esc(r.dividends ? fmtM(r.dividends) : '—')}</td>
+            <td class="num" data-label="${L('tick.total')}"><span class="${plClass(r.total)} strong">${esc(fmtSignedM(r.total))}</span></td>
             <td class="num" data-label="${L('tick.pct')}"><span class="${plClass(r.total)}">${esc(fmtPct(r.totalPct, true))}</span></td>
           </tr>`).join('')
       : emptyRow(7, 'data.empty');
@@ -2640,22 +3065,35 @@
   // ---- ECB reference rates (official daily EUR rates; used for USD-wallet trades) ----
   const fxRates = {}; // currency -> { dates: [...], eurPer: [...] }
 
-  async function loadEcb(currency, fromIso, toIso) {
+  async function loadEcb(currency, fromIso, toIso, force = false) {
     const have = fxRates[currency];
     // Covered when an earlier request asked for this range (today's rate may simply not exist yet).
-    if (have && have.dates.length && have.from <= fromIso && have.to >= toIso) return;
+    if (!force && have && have.dates.length && have.from <= fromIso && have.to >= toIso) return;
     const Papa = await loadLib('papa');
     const start = E.addDays(fromIso, -14);
     const url = `https://data-api.ecb.europa.eu/service/data/EXR/D.${encodeURIComponent(currency)}.EUR.SP00.A?startPeriod=${start}&endPeriod=${toIso}&format=csvdata&detail=dataonly`;
-    let res;
+    // The ECB service can take 10-40 s; a request that hangs is given up after 60 s.
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), 60000) : 0;
+    let text;
     try {
-      res = await fetch(url);
-    } catch (e) {
-      // Offline or the ECB service did not answer: say so instead of a bare "Failed to fetch".
-      throw new Error(t('fx.error', { cur: currency, msg: t('fx.offline') }));
+      let res;
+      try {
+        res = await fetch(url, ctl ? { signal: ctl.signal } : undefined);
+      } catch (e) {
+        // Offline or the ECB service did not answer: say so instead of a bare "Failed to fetch".
+        throw new Error(t('fx.error', { cur: currency, msg: t('fx.offline') }));
+      }
+      if (!res.ok) throw new Error(t('fx.error', { cur: currency, msg: `HTTP ${res.status}` }));
+      try {
+        text = await res.text();
+      } catch (e) {
+        throw new Error(t('fx.error', { cur: currency, msg: t('fx.offline') }));
+      }
+    } finally {
+      clearTimeout(timer);
     }
-    if (!res.ok) throw new Error(t('fx.error', { cur: currency, msg: `HTTP ${res.status}` }));
-    const parsed = Papa.parse(await res.text(), { header: true, skipEmptyLines: true });
+    const parsed = Papa.parse(text, { header: true, skipEmptyLines: true });
     const pts = (parsed.data || [])
       .map((r) => ({ d: String(r.TIME_PERIOD || ''), v: Number(r.OBS_VALUE) }))
       .filter((p) => isIsoDate(p.d) && p.v > 0)
@@ -3542,7 +3980,16 @@
       if (el.disabled) return;
       ui.perfRange = el.dataset.r;
       safeSet('fifo-tracker:range', ui.perfRange);
-      renderPerformance();
+      renderTab(ui.tab);
+    },
+    ccy: (el) => {
+      // Shown and chosen can differ while USD rates load: a click on the shown one still counts.
+      if (el.disabled || (el.dataset.c === viewCcy() && el.dataset.c === ui.ccy && !ccyPending)) return;
+      setCcy(el.dataset.c);
+    },
+    'ov-mode': (el) => {
+      ui.ovMode = el.dataset.m === 'value' ? 'value' : 'twr';
+      renderOverview();
     },
     'tick-filter': (el) => {
       ui.tickFilter = el.dataset.f;
@@ -3833,10 +4280,17 @@
 
     applyStaticI18n();
     bindEvents();
+    loadUsdCache();
     calc = compute();
+    buildView();
     renderShell();
-    renderKpis();
+    renderPriceWarning();
     switchTab(ui.tab);
+    keepUsdFresh();
+    // An app left open in the background (phone): check the rate again when it comes back.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') keepUsdFresh();
+    });
     // Charts measure their labels; re-render once the web font is in so nothing is clipped.
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => renderTab(ui.tab));
 
@@ -3851,7 +4305,7 @@
   }
 
   // Expose a tiny surface for debugging in the console.
-  window.FT.app = { get data() { return data; }, get calc() { return calc; }, refresh };
+  window.FT.app = { get data() { return data; }, get calc() { return calc; }, get view() { return view; }, get usdFx() { return usdFx; }, refresh };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
