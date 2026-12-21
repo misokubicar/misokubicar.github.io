@@ -5,14 +5,27 @@
  * - Libraries from CDNs: served from cache and refreshed in the background.
  * - Exchange rates, price sheets and anything else: always network, never cached.
  */
-const CACHE = 'my-tracker-v30';
+const CACHE = 'my-tracker-v31';
 const SCOPE = new URL('./', self.location).pathname;
 const CORE = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 const LIB_HOSTS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'cdn.sheetjs.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
+// Never an old copy from the browser's HTTP cache.
+const fresh = (url) => new Request(url, { cache: 'reload' });
+
+// The page's own scripts and styles (…?v=31), read from the page, so the app opens offline right
+// after an update: the old worker's cache, which got them first, is deleted on activation.
+function addVersioned(cache) {
+  return fetch('./index.html', { cache: 'no-store' })
+    .then((res) => (res.ok ? res.text() : ''))
+    .then((html) => Promise.all(Array.from(html.matchAll(/(?:src|href)="([^":]+\?v=\d+)"/g), (m) => cache.add(fresh(m[1])).catch(() => null))))
+    .catch(() => null);
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => Promise.all(CORE.map((url) => cache.add(url).catch(() => null))))
+    caches.open(CACHE)
+      .then((cache) => Promise.all([...CORE.map((url) => cache.add(fresh(url)).catch(() => null)), addVersioned(cache)]))
       .then(() => self.skipWaiting())
   );
 });

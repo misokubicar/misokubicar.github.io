@@ -16,6 +16,11 @@ A personal portfolio tracker for Slovak investors who use **XTB** and **Trading 
 - **Price dates.** Under the portfolio value: the date and source of every held title's price (stale ones marked) and the ECB rate in use.
 - **Automatic prices.** With a free [Alpha Vantage](https://www.alphavantage.co/support/#api-key) key the app downloads weekly closes for the positions held now, converts them to EUR at ECB rates and uses them for current prices and the TWR history. The free plan allows 25 requests a day: open positions are refreshed in rotation (no price older than about two days). The history of sold positions, which makes the TWR more precise, is an optional switch.
 - **Allocation.** One donut chart with views for titles, sectors, asset classes, currencies, countries, brokers and the holding test, by market value or by money put in. Click a title to open it in the positions table, or a group to list its titles. Known instruments are classified from a built-in list; ETFs and crypto form their own groups in the country view.
+- **ETF X-ray.** Splits ETFs into the companies inside them, so the donut shows how much of a company you hold directly and through funds together, and the true sectors, countries and currencies. Covers funds on the S&P 500, Nasdaq 100, MSCI World, FTSE All-World and KWEB; other funds are shown as "not split". Every view adds up to the portfolio value.
+- **Concentration limits.** Biggest company, biggest sector and the share of dollar companies (ETFs included) against limits you set, with a warning at the top when one is exceeded.
+- **Target weights and next deposit.** Set targets by title or by asset class; the app splits the next deposit by buying only, starting where you are proportionally furthest below the target. For titles above it, it shows how much passes the holding test today and could be sold tax-exempt.
+- **Risk.** Yearly volatility (from weekly returns), beta against the benchmark and a drawdown chart with the dates of the deepest drop, for the chosen period.
+- **Effect of the dollar.** Splits the profit of open USD titles into the share price and the EUR/USD rate.
 - **Positions.** Company name under each ticker, weight with a bar, and a search box (ticker or name).
 - **Removing a position.** A position can be removed by hand; its records are kept so it can be restored, and later imports do not bring it back.
 
@@ -52,6 +57,7 @@ Plain HTML, CSS and JavaScript, no build step.
 | `engine.js` | Pure functions: FIFO, holding test, TWR, XIRR, reports, XTB and Trading 212 parsers |
 | `app.js` | State, persistence, ECB rates, import flow, rendering |
 | `i18n.js` | Slovak and English UI strings |
+| `etf-holdings.js` | Snapshot of what is inside the ETFs (300 biggest companies, sectors, countries), with its date |
 | `demo.js` | Generated sample portfolio and price history |
 
 Libraries: [Chart.js](https://www.chartjs.org/); [SheetJS](https://sheetjs.com/) and [PapaParse](https://www.papaparse.com/) load only when needed. Exchange rates: [ECB Data Portal](https://data.ecb.europa.eu/).
@@ -59,5 +65,6 @@ Libraries: [Chart.js](https://www.chartjs.org/); [SheetJS](https://sheetjs.com/)
 ## Limitations
 
 - Accounts in EUR. Trading 212 USD-wallet trades are converted as described above.
+- ETF holdings are a dated snapshot refreshed by hand about once a quarter, so the X-ray is an estimate.
 - Not tax advice. The exemption also requires the security to be admitted to trading on a regulated market and not held as a business asset; for securities traded only on an MTF, check with a tax advisor. The app does not check that.
 - CFDs at XTB (export category other than stock or ETF) are flagged, but still calculated as securities. The holding test and the €500 exemption do not apply to them the same way.

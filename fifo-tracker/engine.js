@@ -990,6 +990,351 @@
     return '';
   }
 
+  // ---------------------------------------------------------------------------
+  // ETF X-ray: what the portfolio holds when funds are split into their companies
+  // (etf-holdings.js), and the concentration limits measured on it.
+  // ---------------------------------------------------------------------------
+
+  const ETF_DATA = (root.FT && root.FT.etf) || { companies: [], funds: [] };
+  const ETF_FUND_BY_SYMBOL = {};
+  ETF_DATA.funds.forEach((f) => f.symbols.forEach((s) => { ETF_FUND_BY_SYMBOL[s] = f; }));
+  const COMPANY_BY_ISIN = {};
+  const COMPANY_BY_SYMBOL = {}; // 'US:NVDA'
+  ETF_DATA.companies.forEach(([, country, symbols, isins], i) => {
+    symbols.split(' ').filter(Boolean).forEach((s) => { COMPANY_BY_SYMBOL[`${country}:${s}`] = i; });
+    isins.split(' ').filter(Boolean).forEach((s) => { COMPANY_BY_ISIN[s] = i; });
+  });
+  // Money-market and ultrashort bond funds: cash-like, no companies inside. Symbol -> currency.
+  const CASH_FUNDS = { XEON: 'EUR', ERNX: 'EUR' };
+  const EURO_COUNTRIES = ['AT', 'BE', 'CY', 'DE', 'EE', 'ES', 'FI', 'FR', 'GR', 'HR', 'IE', 'IT', 'LT', 'LU', 'LV', 'MT', 'NL', 'PT', 'SI', 'SK', 'BG'];
+  const COUNTRY_CCY = {
+    US: 'USD', JP: 'JPY', GB: 'GBP', CA: 'CAD', CH: 'CHF', AU: 'AUD', CN: 'CNY', HK: 'HKD', TW: 'TWD', IN: 'INR', KR: 'KRW', SE: 'SEK',
+    DK: 'DKK', NO: 'NOK', SG: 'SGD', IL: 'ILS', NZ: 'NZD', BR: 'BRL', MX: 'MXN', ZA: 'ZAR', SA: 'SAR', AE: 'AED', TH: 'THB', MY: 'MYR',
+    ID: 'IDR', PL: 'PLN', CZ: 'CZK', HU: 'HUF', TR: 'TRY', PH: 'PHP', CL: 'CLP', QA: 'QAR', KW: 'KWD',
+  };
+  const currencyOfCountry = (c) => (EURO_COUNTRIES.includes(c) ? 'EUR' : COUNTRY_CCY[c] || '');
+
+  // Symbol the built-in list files the instrument under (EUNL.DE -> EUNL, ABEA.DE -> GOOGL).
+  const primarySymbol = (ticker, meta) => {
+    const known = instrumentOf(ticker, meta);
+    return known ? known.primary : cleanTicker(ticker).replace(/\.[A-Z]{2,3}$/, '');
+  };
+
+  // Asian exchanges use numbers (Tencent = 700): show the letter symbol of its receipt, or none.
+  const shownSymbol = (co) => co[2].split(' ').find((s) => /^[A-Z]/.test(s)) || '';
+
+  /** Contents of a fund, or null when its holdings are not in the list. */
+  function fundContents(ticker, meta) {
+    return assetTypeOf(ticker, meta) === 'etf' ? ETF_FUND_BY_SYMBOL[primarySymbol(ticker, meta)] || null : null;
+  }
+
+  // US listings (ADRs) of companies filed under their home exchange, and companies the built-in
+  // list files under another country than the fund data. Nothing is guessed from a symbol alone:
+  // the same letters often belong to a different company abroad (MC = LVMH in Paris, Moelis in New York).
+  const ADR_US = {
+    SAP: 'DE:SAP', RIO: 'GB:RIO', BHP: 'AU:BHP', AZN: 'GB:AZN', SHEL: 'GB:SHEL', GSK: 'GB:GSK', BP: 'GB:BP.', UL: 'GB:ULVR', HSBC: 'GB:HSBA',
+    BTI: 'GB:BATS', TTE: 'FR:TTE', SNY: 'FR:SAN', SAN: 'ES:SAN', UBS: 'CH:UBSG', ING: 'NL:INGA', MUFG: 'JP:8306', ARM: 'GB:ARM', SPOT: 'SE:SPOT',
+    PDD: 'CN:PDD', SHOP: 'CA:SHOP', ENB: 'CA:ENB', CNI: 'CA:CNR', CP: 'CA:CP', RY: 'CA:RY', TD: 'CA:TD', BNS: 'CA:BNS', BMO: 'CA:BMO',
+  };
+  const FILED_AS = { AIR: 'FR:AIR', NXPI: 'US:NXPI', MELI: 'US:MELI' };
+  // Letter symbols that stand next to a number (Tencent = 700 TCEHY) are receipts traded in the US.
+  const RECEIPT_US = {};
+  const SAME_SYMBOL = {}; // symbol -> companies in any country
+  ETF_DATA.companies.forEach(([, , symbols], i) => {
+    const list = symbols.split(' ').filter(Boolean);
+    list.forEach((s) => {
+      (Object.prototype.hasOwnProperty.call(SAME_SYMBOL, s) ? SAME_SYMBOL[s] : (SAME_SYMBOL[s] = [])).push(i);
+      if (/^[A-Z]+$/.test(s) && list.some((x) => /^\d/.test(x))) RECEIPT_US[s] = i;
+    });
+  });
+  const firstWord = (name) => String(name || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').trim().split(/ +/)[0];
+
+  // Number of the company behind a stock position in ETF_DATA.companies, or -1.
+  function companyIndex(ticker, meta) {
+    const tk = cleanTicker(ticker);
+    const m = (meta && (meta[ticker] || meta[tk])) || {};
+    const find = (map, key) => (Object.prototype.hasOwnProperty.call(map, key) ? map[key] : -1);
+    const bySymbol = (key) => find(COMPANY_BY_SYMBOL, key);
+    const first = (...list) => { const hit = list.find((x) => x >= 0); return hit === undefined ? -1 : hit; };
+    const sm = tk.match(/^(.+)(\.[A-Z]{1,3})$/);
+    const base = sm ? sm[1] : tk;
+    // One company with this symbol anywhere, confirmed by the first word of its name.
+    const byName = () => {
+      const w = firstWord(m.name);
+      const hits = w.length > 2 ? (find(SAME_SYMBOL, base) === -1 ? [] : SAME_SYMBOL[base]).filter((n) => firstWord(ETF_DATA.companies[n][0]) === w) : [];
+      return hits.length === 1 ? hits[0] : -1;
+    };
+    const isin = m.isin ? find(COMPANY_BY_ISIN, m.isin) : -1;
+    if (isin >= 0) return isin;
+    const known = instrumentOf(ticker, meta);
+    if (known && !known.fund) {
+      const p = known.primary.replace(/\.[A-Z]{2,3}$/, '');
+      return first(known.isin ? find(COMPANY_BY_ISIN, known.isin) : -1, bySymbol(`${entryCountry(known)}:${p}`), FILED_AS[p] ? bySymbol(FILED_AS[p]) : -1, byName());
+    }
+    // Not in the built-in list: a US listing (".US" at XTB, USD at Trading 212) or the exchange suffix.
+    const us = sm ? sm[2] === '.US' : m.currency === 'USD';
+    if (us) {
+      const adr = Object.prototype.hasOwnProperty.call(ADR_US, base) ? bySymbol(ADR_US[base]) : -1;
+      return first(/^US/.test(m.isin || 'US') ? bySymbol(`US:${base}`) : -1, adr, find(RECEIPT_US, base), byName());
+    }
+    return first(sm && SUFFIX_COUNTRY[sm[2]] ? bySymbol(`${SUFFIX_COUNTRY[sm[2]]}:${base}`) : -1, byName());
+  }
+
+  /**
+   * Splits positions into companies.
+   *   positions: [{ ticker, value }]
+   *   returns {
+   *     total,
+   *     companies: [{ key, name, symbol, value, direct, parts: [{ ticker, value, fund }] }] biggest first,
+   *     small: { value, parts }   what the funds hold outside their listed companies,
+   *     whole: [{ ticker, value, kind }]  not split: 'cash' | 'crypto' | 'etf' (holdings not in the list),
+   *     pieces: { sector, country, ccy }  [{ key, ticker, value }], every list adds up to total,
+   *     funds: the split funds, for the date of their data
+   *   }
+   * Keys '~ETF', '~CASH', '~CRYPTO' = parts that are not split; '' = not known.
+   */
+  function lookThrough(positions, meta) {
+    const companies = {};
+    const small = { value: 0, parts: [] };
+    const whole = [];
+    const pieces = { sector: [], country: [], ccy: [] };
+    const funds = [];
+    let total = 0;
+    const add = (key, info, part) => {
+      const c = companies[key] || (companies[key] = { key, ...info, value: 0, direct: 0, parts: [] });
+      c.value += part.value;
+      if (!part.fund) c.direct += part.value;
+      c.parts.push(part);
+    };
+    const all = (ticker, value, sector, country, ccy) => {
+      pieces.sector.push({ key: sector, ticker, value });
+      pieces.country.push({ key: country, ticker, value });
+      pieces.ccy.push({ key: ccy, ticker, value });
+    };
+    for (const { ticker, value } of positions) {
+      if (!(value > 0)) continue;
+      total += value;
+      const type = assetTypeOf(ticker, meta);
+      const fund = fundContents(ticker, meta);
+      if (fund) {
+        if (!funds.includes(fund)) funds.push(fund);
+        let listed = 0;
+        // Published weights are rounded: a list that adds up to 100.01 % is scaled back to 100 %.
+        const base = (weights) => Math.max(100, weights.reduce((s, w) => s + w, 0));
+        const all100 = base(fund.w);
+        fund.i.forEach((n, k) => {
+          const v = (value * fund.w[k]) / all100;
+          listed += v;
+          const co = ETF_DATA.companies[n];
+          add(`c${n}`, { name: co[0], symbol: shownSymbol(co) }, { ticker, value: v, fund: true });
+        });
+        const rest = Math.max(0, value - listed);
+        small.value += rest;
+        small.parts.push({ ticker, value: rest, fund: true });
+        const split = (list, weights, keyOf) => {
+          let known = 0;
+          const of = base(Object.values(weights));
+          Object.entries(weights).forEach(([k, w]) => {
+            const v = (value * w) / of;
+            known += v;
+            list.push({ key: keyOf(k), ticker, value: v });
+          });
+          if (value - known > 0) list.push({ key: '', ticker, value: value - known });
+        };
+        split(pieces.sector, fund.sectors, (k) => k);
+        split(pieces.country, fund.countries, (k) => k);
+        split(pieces.ccy, fund.countries, currencyOfCountry);
+      } else if (type === 'crypto') {
+        whole.push({ ticker, value, kind: 'crypto' });
+        all(ticker, value, '~CRYPTO', '~CRYPTO', '~CRYPTO');
+      } else if (type === 'etf') {
+        const cash = CASH_FUNDS[primarySymbol(ticker, meta)];
+        whole.push({ ticker, value, kind: cash ? 'cash' : 'etf' });
+        if (cash) all(ticker, value, '~CASH', '~CASH', cash);
+        else all(ticker, value, '~ETF', '~ETF', '~ETF');
+      } else {
+        const n = companyIndex(ticker, meta);
+        const co = n >= 0 ? ETF_DATA.companies[n] : null;
+        const symbol = co ? shownSymbol(co) : primarySymbol(ticker, meta);
+        add(co ? `c${n}` : `s${symbol}`, { name: co ? co[0] : (meta && meta[ticker] && meta[ticker].name) || '', symbol }, { ticker, value, fund: false });
+        // The same country as inside the funds (a receipt traded in New York is not a US company).
+        const country = co ? co[1] : countryOf(ticker, meta);
+        all(ticker, value, sectorOf(ticker, meta), country, currencyOfCountry(country));
+      }
+    }
+    return { total, companies: Object.values(companies).sort((a, b) => b.value - a.value), small, whole, pieces, funds };
+  }
+
+  const LIMITS = { title: 15, sector: 40, usd: 70 };
+
+  /**
+   * Concentration against the limits (in % of the portfolio), measured after the split:
+   *   title  = one company (shares + its part in funds), or a crypto / narrow fund that is not split
+   *   sector = one sector, usd = companies from countries that use the US dollar
+   * Broad funds and cash-like funds never count as one title.
+   * returns [{ kind, limit, pct, over, top: [{ key, pct, name, symbol }] }]; top = everything over
+   * the limit, or just the biggest one.
+   */
+  function concentration(look, limits, meta) {
+    const lim = { ...LIMITS, ...(limits || {}) };
+    const pct = (v) => (look.total > 0 ? (v / look.total) * 100 : 0);
+    const titles = look.companies.map((c) => ({ key: c.key, name: c.name, symbol: c.symbol, pct: pct(c.value) }))
+      .concat(look.whole.filter((w) => w.kind === 'crypto' || (w.kind === 'etf' && sectorOf(w.ticker, meta) !== 'etfBroad'))
+        .map((w) => ({ key: `w${w.ticker}`, name: (meta && meta[w.ticker] && meta[w.ticker].name) || '', symbol: w.ticker, pct: pct(w.value) })));
+    const bySector = {};
+    look.pieces.sector.forEach((p) => { if (p.key && p.key[0] !== '~') bySector[p.key] = (bySector[p.key] || 0) + p.value; });
+    const sectors = Object.entries(bySector).map(([key, v]) => ({ key, name: '', symbol: '', pct: pct(v) }));
+    const usd = [{ key: 'USD', name: '', symbol: 'USD', pct: pct(look.pieces.ccy.reduce((s, p) => s + (p.key === 'USD' ? p.value : 0), 0)) }];
+    return [['title', titles], ['sector', sectors], ['usd', usd]].map(([kind, list]) => {
+      list.sort((a, b) => b.pct - a.pct);
+      const over = list.filter((x) => x.pct > lim[kind] + 1e-9);
+      const top = over.length ? over : list.slice(0, 1);
+      return { kind, limit: lim[kind], pct: top.length ? top[0].pct : 0, over: over.length > 0, top };
+    });
+  }
+
+  /**
+   * Next deposit by target weights: buying only, nothing is sold.
+   *   rows: [{ key, value, target }]   target in % of the portfolio, or null (no target)
+   *   returns { total, targetSum, valid, left, rows: [{ key, value, target, now, buy, after, gap }] }
+   * `total` = value after the deposit; `gap` = money missing to the target (negative = above it).
+   * The deposit goes to the titles furthest below their target in proportion: all of them are
+   * filled up to one common level (share of the target reached). `left` = what no target needs.
+   */
+  function depositPlan(rows, deposit) {
+    const D = Math.max(0, Number(deposit) || 0);
+    const V = rows.reduce((s, r) => s + (r.value || 0), 0);
+    const total = V + D;
+    const targeted = rows.filter((r) => r.target > 0);
+    const targetSum = targeted.reduce((s, r) => s + r.target, 0);
+    const valid = targetSum <= 100 + 1e-9;
+    // Level = value / target (money per percentage point); full target = total / 100.
+    const full = total / 100;
+    const need = (lvl) => targeted.reduce((s, r) => s + Math.max(0, lvl * r.target - r.value), 0);
+    let level = 0;
+    if (valid && D > 0 && targeted.length) {
+      if (need(full) <= D) level = full;
+      else {
+        // Exact fill: raise the level title by title, from the emptiest one.
+        const by = targeted.slice().sort((a, b) => a.value / a.target - b.value / b.target);
+        let v = 0;
+        let w = 0;
+        for (let i = 0; i < by.length; i++) {
+          v += by[i].value;
+          w += by[i].target;
+          level = (D + v) / w;
+          if (i === by.length - 1 || level <= by[i + 1].value / by[i + 1].target) break;
+        }
+        level = Math.min(level, full);
+      }
+    }
+    let spent = 0;
+    const out = rows.map((r) => {
+      const has = r.target > 0;
+      const buy = has ? Math.max(0, level * r.target - r.value) : 0;
+      spent += buy;
+      return {
+        ...r,
+        now: V > 0 ? (r.value / V) * 100 : 0,
+        buy,
+        after: total > 0 ? ((r.value + buy) / total) * 100 : 0,
+        gap: has ? full * r.target - r.value : null,
+      };
+    });
+    return { total, targetSum, valid, left: Math.max(0, D - spent), rows: out };
+  }
+
+  // Monday of the ISO week of a date.
+  const weekOf = (iso) => addDays(iso, -((new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7));
+
+  /**
+   * Risk from periodView().points. Weekly returns between the last points of consecutive
+   * calendar weeks (works for daily and weekly prices); the running week and the first,
+   * incomplete one are left out. Below `minWeeks` returns the figures are null.
+   *   vol, benchVol = sample standard deviation of weekly returns × √52
+   *   beta          = covariance with the benchmark / variance of the benchmark (common weeks)
+   */
+  function riskStats(points, today, minWeeks = 26) {
+    const none = { weeks: 0, vol: null, benchVol: null, beta: null, benchWeeks: 0 };
+    if (!points || points.length < 2) return none;
+    const lastOf = new Map();
+    points.forEach((p) => { lastOf.set(weekOf(p.date), p); });
+    const dow = new Date(`${today}T00:00:00Z`).getUTCDay();
+    const running = dow >= 1 && dow <= 5 ? weekOf(today) : '';
+    const weeks = Array.from(lastOf.keys()).sort().filter((w) => w !== running);
+    const r = [];
+    for (let i = 1; i < weeks.length; i++) {
+      if (daysBetween(weeks[i - 1], weeks[i]) !== 7) continue;
+      const a = lastOf.get(weeks[i - 1]);
+      const b = lastOf.get(weeks[i]);
+      if (a.twr === null || b.twr === null || !(1 + a.twr > 0)) continue;
+      const bench = a.bench !== null && b.bench !== null && 1 + a.bench > 0 ? (1 + b.bench) / (1 + a.bench) - 1 : null;
+      r.push({ p: (1 + b.twr) / (1 + a.twr) - 1, b: bench });
+    }
+    const mean = (x) => x.reduce((s, v) => s + v, 0) / x.length;
+    const cov = (x, y) => { const mx = mean(x); const my = mean(y); return x.reduce((s, v, i) => s + (v - mx) * (y[i] - my), 0) / (x.length - 1); };
+    const both = r.filter((x) => x.b !== null);
+    const res = { ...none, weeks: r.length, benchWeeks: both.length };
+    if (r.length >= minWeeks) { const x = r.map((v) => v.p); res.vol = Math.sqrt(cov(x, x) * 52); }
+    if (both.length >= minWeeks) {
+      const x = both.map((v) => v.p);
+      const y = both.map((v) => v.b);
+      const vy = cov(y, y);
+      res.benchVol = Math.sqrt(vy * 52);
+      res.beta = vy > 1e-12 ? cov(x, y) / vy : null;
+    }
+    return res;
+  }
+
+  /**
+   * Drawdown = distance below the highest point so far, from periodView().points.
+   *   returns { series, max, from, to, back, now }: from = date of the peak before the deepest
+   *   drop, to = its lowest day, back = first day at the old peak again ('' = not yet)
+   */
+  function drawdown(points, key = 'twr') {
+    // A period starts at 0 %: a loss on its very first day counts too (same as twrSeries).
+    let peak = 1;
+    let peakDate = points.length ? points[0].date : '';
+    let max = 0;
+    let from = '';
+    let to = '';
+    let back = '';
+    let level = 0;
+    const series = points.map((p) => {
+      if (p[key] === null || p[key] === undefined) return null;
+      const v = 1 + p[key];
+      if (v >= peak) { peak = v; peakDate = p.date; }
+      const d = peak > 0 ? v / peak - 1 : 0;
+      if (d < max - 1e-12) { max = d; from = peakDate; to = p.date; level = peak; back = ''; }
+      else if (to && !back && v >= level) back = p.date;
+      return d;
+    });
+    const known = series.filter((v) => v !== null);
+    return { series, max, from, to, back, now: known.length ? known[known.length - 1] : 0 };
+  }
+
+  /**
+   * Open lots of titles quoted in USD: profit split into the share price and the dollar.
+   *   lots: [{ ticker, date, cost, value, priceDate }] in EUR; usdPer(date) = USD per 1 EUR
+   *   fx    = cost × (rate at purchase / rate now − 1): the same dollars at today's rate
+   *   price = the rest of the profit (price change in USD at today's rate, incl. broker's costs)
+   */
+  function currencyEffect(lots, usdPer) {
+    const by = {};
+    lots.forEach((l) => {
+      const fx = l.cost * (usdPer(l.date) / usdPer(l.priceDate) - 1);
+      const r = by[l.ticker] || (by[l.ticker] = { ticker: l.ticker, cost: 0, value: 0, fx: 0, price: 0, total: 0 });
+      r.cost += l.cost;
+      r.value += l.value;
+      r.fx += fx;
+      r.total += l.value - l.cost;
+      r.price += l.value - l.cost - fx;
+    });
+    const rows = Object.values(by).sort((a, b) => b.value - a.value);
+    const add = (k) => rows.reduce((s, r) => s + r[k], 0);
+    return { rows, cost: add('cost'), value: add('value'), fx: add('fx'), price: add('price'), total: add('total') };
+  }
+
   /** Every ticker ever traded: realized + unrealized + net dividends. */
   function tickerPerformance(transactions, dividends, fifo) {
     const map = {};
@@ -2183,6 +2528,15 @@
     assetTypeOf,
     sectorOf,
     instrumentOf,
+    fundContents,
+    companyIndex,
+    lookThrough,
+    concentration,
+    depositPlan,
+    riskStats,
+    drawdown,
+    currencyEffect,
+    LIMITS,
     tickerPerformance,
     securitiesTax,
     simulateSale,

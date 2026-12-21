@@ -152,5 +152,7 @@
   }
 
   root.FT = root.FT || {};
-  root.FT.demo = { build };
+  // Sample plan, used only by the public demo (never in the full app, where settings are the user's).
+  const targets = { ticker: { 'EUNL.DE': 30, 'V.US': 12, NVDA: 12, O: 10 }, type: { etf: 60, stock: 40 }, deposit: 500 };
+  root.FT.demo = { build, targets };
 })(window);

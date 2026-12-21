@@ -19,14 +19,15 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=30" />
+  <link rel="stylesheet" href="styles.css?v=31" />
 
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js?sri=1" integrity="sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4" crossorigin="anonymous"></script>
-  <script defer src="i18n.js?v=30"></script>
-  <script defer src="instruments.js?v=30"></script>
-  <script defer src="engine.js?v=30"></script>
-  <script defer src="demo.js?v=30"></script>
-  <script defer src="app.js?v=30"></script>
+  <script defer src="i18n.js?v=31"></script>
+  <script defer src="instruments.js?v=31"></script>
+  <script defer src="etf-holdings.js?v=31"></script>
+  <script defer src="engine.js?v=31"></script>
+  <script defer src="demo.js?v=31"></script>
+  <script defer src="app.js?v=31"></script>
 </head>
 <body>
   <header class="topbar">
@@ -135,6 +136,7 @@
           </details>
         </article>
 
+        <button type="button" class="alert conc-alert" id="ovConc" data-action="conc-show" hidden></button>
         <div class="alert" id="ovMissing" role="status" hidden></div>
 
         <article class="card">
@@ -257,13 +259,20 @@
             </div>
           </header>
           <div class="alloc-tabs" role="group" data-i18n-aria="ov.allocation">
-            <button type="button" class="alloc-tab" data-action="alloc-dim" data-d="ticker" data-i18n="ov.al.ticker"></button>
+            <button type="button" class="alloc-tab" data-action="alloc-dim" data-d="ticker" id="allocFirstTab"></button>
             <button type="button" class="alloc-tab" data-action="alloc-dim" data-d="sector" data-i18n="ov.al.sector"></button>
             <button type="button" class="alloc-tab" data-action="alloc-dim" data-d="type" data-i18n="ov.al.type"></button>
             <button type="button" class="alloc-tab" data-action="alloc-dim" data-d="ccy" data-i18n="ov.al.ccy"></button>
             <button type="button" class="alloc-tab" data-action="alloc-dim" data-d="country" data-i18n="ov.al.country"></button>
             <button type="button" class="alloc-tab" data-action="alloc-dim" data-d="broker" data-i18n="ov.brokers"></button>
             <button type="button" class="alloc-tab" data-action="alloc-dim" data-d="tax" data-i18n="ov.taxTest"></button>
+          </div>
+          <div class="alloc-xbar" id="allocXbar" hidden>
+            <div class="segmented" role="group" data-i18n-aria="ov.xr.label">
+              <button type="button" class="seg" data-action="alloc-look" data-x="0" data-i18n="ov.xr.off"></button>
+              <button type="button" class="seg" data-action="alloc-look" data-x="1" data-i18n="ov.xr.on"></button>
+            </div>
+            <span class="kpi-sub" id="allocXdate"></span>
           </div>
           <div class="alloc-body">
             <div class="alloc-donut">
@@ -273,7 +282,56 @@
             <ul class="alloc-legend" id="allocLegend"></ul>
           </div>
           <div class="alloc-members" id="allocMembers"></div>
-          <p class="alloc-note" data-i18n="ov.al.note"></p>
+          <p class="alloc-note" id="allocNote"></p>
+        </article>
+
+        <article class="card" id="concCard" hidden>
+          <header class="card-head">
+            <div>
+              <h3 data-i18n="conc.head"></h3>
+              <p class="muted" data-i18n="conc.sub"></p>
+            </div>
+          </header>
+          <div class="conc-grid" id="concBody"></div>
+          <p class="alloc-note" id="concNote"></p>
+        </article>
+
+        <article class="card flush" id="tgtCard" hidden>
+          <header class="card-head pad wrap-head">
+            <div>
+              <h3 data-i18n="tgt.head"></h3>
+              <p class="muted" data-i18n="tgt.sub"></p>
+            </div>
+            <div class="segmented" role="group" data-i18n-aria="tgt.head">
+              <button type="button" class="seg" data-action="tgt-by" data-b="ticker" data-i18n="ov.al.ticker"></button>
+              <button type="button" class="seg" data-action="tgt-by" data-b="type" data-i18n="ov.al.type"></button>
+            </div>
+          </header>
+          <div class="tgt-bar">
+            <label class="inline-label"><span id="tgtDepositLabel"></span>
+              <input type="text" inputmode="decimal" class="input" id="tgtDeposit" data-change="tgt-deposit" placeholder="500" /></label>
+            <div class="tgt-add" id="tgtAddBox">
+              <select class="input" id="tgtAdd" data-i18n-aria="tgt.pick"></select>
+              <button type="button" class="btn btn-secondary btn-sm" data-action="tgt-add" data-i18n="tgt.add"></button>
+            </div>
+          </div>
+          <div class="table-wrap" id="tgtTable">
+            <table class="rt rt-tight">
+              <thead>
+                <tr>
+                  <th data-i18n="ov.al.titleOrClass"></th>
+                  <th class="num" data-i18n="tgt.now"></th>
+                  <th class="num" data-i18n="tgt.target"></th>
+                  <th class="num" data-i18n="tgt.buy"></th>
+                  <th class="num" data-i18n="tgt.after"></th>
+                  <th class="num" data-i18n="tgt.over"></th>
+                </tr>
+              </thead>
+              <tbody id="tgtBody"></tbody>
+            </table>
+          </div>
+          <p class="tgt-sum" id="tgtSum" role="status"></p>
+          <p class="note card-note" data-i18n="tgt.note"></p>
         </article>
 
         <div class="grid">
@@ -358,6 +416,17 @@
             <div class="chart chart-lg"><canvas id="chartTwr"></canvas></div>
           <p class="chart-tip" data-i18n="perf.selTip"></p>
           </article>
+          <article class="card">
+            <header class="card-head">
+              <div>
+                <h3 data-i18n="risk.head"></h3>
+                <p class="muted" data-i18n="risk.sub"></p>
+              </div>
+            </header>
+            <div class="stat-row risk-stats" id="riskStats"></div>
+            <div class="chart chart-md"><canvas id="chartDd"></canvas></div>
+            <p class="alloc-note" data-i18n="risk.note"></p>
+          </article>
           <div class="grid">
             <article class="card span-7">
               <header class="card-head">
@@ -392,6 +461,35 @@
           </div>
           <p class="note"><span data-i18n="perf.method"></span> <span id="perfSource"></span></p>
         </div>
+        <article class="card flush" id="fxCard" hidden>
+          <header class="card-head pad">
+            <div>
+              <h3 data-i18n="fxe.head"></h3>
+              <p class="muted" data-i18n="fxe.sub"></p>
+            </div>
+          </header>
+          <p class="note card-note" id="fxWait" role="status" hidden></p>
+          <div id="fxBody">
+            <div class="stat-row fx-stats" id="fxStats"></div>
+            <details class="fx-list">
+            <summary id="fxListSum"></summary>
+            <div class="table-wrap">
+              <table class="rt rt-tight">
+                <thead>
+                  <tr>
+                  <th data-i18n="col.ticker"></th>
+                  <th class="num" data-i18n="fxe.total"></th>
+                  <th class="num" data-i18n="fxe.price"></th>
+                  <th class="num" data-i18n="fxe.fx"></th>
+                  </tr>
+                </thead>
+                <tbody id="fxRows"></tbody>
+              </table>
+            </div>
+            </details>
+          </div>
+          <p class="note card-note" data-i18n="fxe.note"></p>
+        </article>
         <article class="card flush">
           <header class="card-head pad wrap-head">
             <div>

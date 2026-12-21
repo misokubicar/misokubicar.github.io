@@ -57,7 +57,7 @@
     av: { map: {}, links: {}, series: {}, bad: {}, fail: {}, bench: 'VWCE.DEX', sold: false },
     removed: {},
     // healthPct: null = the rate of each tax year (E.healthRatePct); a number = set by hand, all years.
-    settings: { divTaxRate: 7, healthPct: null, historyUrl: '', benchSymbol: 'ETR:VWCE' },
+    settings: { divTaxRate: 7, healthPct: null, historyUrl: '', benchSymbol: 'ETR:VWCE', limits: { ...E.LIMITS }, targets: { ticker: {}, type: {}, deposit: 0 } },
     demo: false,
   });
 
@@ -85,6 +85,10 @@
     allocDim: 'ticker',
     allocBasis: 'value',
     allocOpen: '',
+    // ETF X-ray: funds split into the companies, sectors and countries inside them.
+    allocLook: false,
+    // Target weights by title or by asset class.
+    tgtBy: 'ticker',
     // Open sale groups in the sales table (broker|ticker|date).
     saleOpen: new Set(),
     lotsBroker: 'ALL',
@@ -343,6 +347,22 @@
     }
     d.settings.historyUrl = typeof s.historyUrl === 'string' && /^https:\/\//i.test(s.historyUrl) ? s.historyUrl : '';
     d.settings.benchSymbol = typeof s.benchSymbol === 'string' && s.benchSymbol ? E.cleanMapping({ symbol: s.benchSymbol }).symbol : 'ETR:VWCE';
+    const lim = isPlainObject(s.limits) ? s.limits : {};
+    Object.keys(E.LIMITS).forEach((k) => {
+      const v = pct(lim[k]);
+      d.settings.limits[k] = Number.isFinite(v) && v >= 1 && v <= 100 ? v : E.LIMITS[k];
+    });
+    const tgt = isPlainObject(s.targets) ? s.targets : {};
+    ['ticker', 'type'].forEach((by) => {
+      Object.entries(isPlainObject(tgt[by]) ? tgt[by] : {}).forEach(([k, raw]) => {
+        const key = by === 'type' ? k : E.cleanTicker(k);
+        const v = pct(raw);
+        if (!key || key in Object.prototype || (by === 'type' && !['etf', 'stock', 'crypto'].includes(key))) return;
+        if (Number.isFinite(v) && v > 0 && v <= 100) d.settings.targets[by][key] = v;
+      });
+    });
+    const dep = Number(tgt.deposit);
+    if (Number.isFinite(dep) && dep > 0 && dep <= 1e7) d.settings.targets.deposit = dep;
     d.history = normalizeHistory(input.history);
     d.historySync = typeof input.historySync === 'string' ? input.historySync : '';
     d.xtbSnapshots = isPlainObject(input.xtbSnapshots) ? input.xtbSnapshots : {};
@@ -998,6 +1018,8 @@
     renderOvTrades();
     renderUpcoming(V);
     renderAllocation();
+    renderConcentration();
+    renderTargets();
     renderPositionsTable();
   }
 
@@ -1137,7 +1159,8 @@
         },
       } : { fill: false }),
     });
-    const fmtEnd = kind === 'twr' ? (v) => fmtPct(v, true) : (v) => fmtM0(v);
+    const isPct = kind !== 'value';
+    const fmtEnd = isPct ? (v) => fmtPct(v, true) : (v) => fmtM0(v);
     const lastOf = (ds) => {
       for (let i = ds.data.length - 1; i >= 0; i--) if (ds.data[i] !== null && ds.data[i] !== undefined) return i;
       return -1;
@@ -1198,7 +1221,11 @@
     };
 
     const sets = [];
-    if (kind === 'twr') {
+    if (kind === 'dd') {
+      const pctOf = (v) => (v === null ? null : E.round(v * 100, 2));
+      sets.push({ ...lineDs(t('perf.portfolio'), shown.map((p) => pctOf(p.dd)), cssVar('--series-1'), false), fill: 'origin', backgroundColor: hexAlpha(cssVar('--series-1'), 0.16) });
+      if (shown.some((p) => p.ddBench !== null)) sets.push(lineDs(`${t('perf.benchmark')} (${benchLabel()})`, shown.map((p) => pctOf(p.ddBench)), cssVar('--series-2')));
+    } else if (kind === 'twr') {
       sets.push(lineDs(t('perf.portfolio'), shown.map((p) => (p.twr === null ? null : E.round(p.twr * 100, 2))), cssVar('--series-1'), true, true));
       if (shown.some((p) => p.bench !== null)) sets.push(lineDs(`${t('perf.benchmark')} (${benchLabel()})`, shown.map((p) => (p.bench === null ? null : E.round(p.bench * 100, 2))), cssVar('--series-2'), false, true));
     } else {
@@ -1214,8 +1241,8 @@
       const dec = Math.min(3, (String(Number(step.toFixed(6))).split('.')[1] || '').length);
       return `${localNum(E.round(v, dec))}${pctSuffix()}`;
     };
-    const fmtY = kind === 'twr' ? (v) => fmtPct(v, true) : (v) => fmtM0(v);
-    const fmtTick = kind === 'twr' ? pctTick : (v) => fmtM0(v);
+    const fmtY = isPct ? (v) => fmtPct(v, true) : (v) => fmtM0(v);
+    const fmtTick = isPct ? pctTick : (v) => fmtM0(v);
     makeChart(id, {
       type: 'line',
       data: { labels, datasets: sets },
@@ -1263,7 +1290,7 @@
         },
       },
     });
-    attachSelection(id, sel, shown, period, kind);
+    if (kind !== 'dd') attachSelection(id, sel, shown, period, kind);
   }
 
   function chartFont() {
@@ -1569,7 +1596,36 @@
   // countries, brokers, holding test), by market value or by money put in (cost of open lots).
   const ALLOC_DIMS = ['ticker', 'sector', 'type', 'ccy', 'country', 'broker', 'tax'];
 
-  function allocGroups(dim, basis) {
+  const XRAY_DIMS = ['ticker', 'sector', 'ccy', 'country'];
+  const XRAY_COMPANIES = 14;
+
+  // Positions with ETFs split into companies (engine: lookThrough), in the shown currency.
+  const lookNow = (basis) => E.lookThrough(
+    view.calc.positions.map((p) => ({ ticker: p.ticker, value: (basis === 'cost' ? p.costBasis : p.marketValue) || 0 })),
+    data.meta,
+  );
+
+  // X-ray by company: the biggest companies, all the others, the unlisted rest of the funds and
+  // the positions that cannot be split. Each group keeps `parts` = where its money sits.
+  function companyGroups(look) {
+    const big = look.companies.slice(0, XRAY_COMPANIES);
+    const more = look.companies.slice(XRAY_COMPANIES).filter((c) => c.value > 0);
+    const out = big.map((c) => ({ key: c.key, label: c.symbol || c.name, chip: c.symbol, name: c.name, value: c.value, parts: c.parts }));
+    if (more.length) out.push({ key: '__more', label: t('ov.xr.more', { n: more.length }), value: sum(more, (c) => c.value), list: more });
+    if (look.small.value > 0.005) out.push({ key: '__small', label: t('ov.xr.small'), value: look.small.value, parts: look.small.parts });
+    look.whole.slice().sort((a, b) => b.value - a.value).forEach((w) => out.push({
+      key: `w${w.ticker}`,
+      label: w.ticker,
+      chip: w.ticker,
+      name: (data.meta[w.ticker] && data.meta[w.ticker].name) || t(`ov.xr.kind.${w.kind}`),
+      value: w.value,
+      parts: [{ ticker: w.ticker, value: w.value, fund: false }],
+      kind: w.kind,
+    }));
+    return out.filter((g) => g.value > 0.005);
+  }
+
+  function allocGroups(dim, basis, look) {
     const V = view.calc;
     const amount = (x) => (basis === 'cost' ? x.costBasis : x.marketValue) || 0;
     // Stocks by the company's country; funds and crypto are spread over many countries,
@@ -1587,18 +1643,19 @@
       ccy: (p) => E.currencyOf(p.ticker, data.meta) || '',
       country: countryKey,
     };
+    const WHOLE = { '~ETF': t(look ? 'ov.xr.kind.etf' : 'ov.countryEtf'), '~CASH': t('ov.xr.kind.cash'), '~CRYPTO': t('ov.countryCrypto') };
     const labelOf = {
       ticker: (k) => k,
-      sector: (k) => (k ? t(`sec.${k}`) : t('sec.notSet')),
+      sector: (k) => WHOLE[k] || (k ? t(`sec.${k}`) : t(look ? 'ov.xr.unsorted' : 'sec.notSet')),
       type: (k) => t(`type.${k}`),
-      ccy: (k) => k || t('sec.unknown'),
-      country: (k) => (k === '~ETF' ? t('ov.countryEtf') : k === '~CRYPTO' ? t('ov.countryCrypto') : k ? countryName(k) : t('sec.unknown')),
+      ccy: (k) => WHOLE[k] || k || t(look ? 'ov.xr.unsorted' : 'sec.unknown'),
+      country: (k) => WHOLE[k] || (k ? countryName(k) : t(look ? 'ov.xr.unsorted' : 'sec.unknown')),
       broker: (k) => BROKER_NAMES[k] || k,
       tax: (k) => t(k === 'free' ? 'ov.free' : 'ov.waiting'),
     };
     // Brokers and the holding test come from the lots: one position can be at both brokers
     // and only partly past the holding test.
-    const pieces = dim === 'broker' || dim === 'tax'
+    const pieces = look && dim !== 'ticker' ? look.pieces[dim] : dim === 'broker' || dim === 'tax'
       ? V.openLots.map((l) => ({ key: dim === 'broker' ? l.broker : l.isFree ? 'free' : 'wait', ticker: l.ticker, value: amount(l) }))
       : V.positions.map((p) => ({ key: keyOf[dim](p), ticker: p.ticker, value: amount(p) }));
     const by = {};
@@ -1608,6 +1665,8 @@
       g.pieces.push(x);
     });
     let groups = Object.values(by).filter((g) => g.value > 0.005).sort((a, b) => b.value - a.value);
+    const companies = look && dim === 'ticker' ? companyGroups(look) : null;
+    if (companies) groups = companies;
     // Titles are all listed; other views keep the 8 biggest groups and sum the rest.
     if (dim !== 'ticker' && groups.length > 9) {
       const rest = groups.slice(8);
@@ -1632,7 +1691,7 @@
     };
     return {
       total,
-      groups: groups.map((g, i) => ({
+      groups: companies ? companies.map((g, i) => ({ ...g, color: g.key.startsWith('__') ? cssVar(g.key === '__more' ? '--ink-2' : '--ink-3') : colorAt(i) })) : groups.map((g, i) => ({
         key: g.key,
         label: g.key === '__other' ? t('ov.other') : labelOf[dim](g.key),
         name: dim === 'ticker' ? ((data.meta[g.key] && data.meta[g.key].name) || '') : '',
@@ -1651,7 +1710,17 @@
     const basis = ui.allocBasis === 'cost' ? 'cost' : 'value';
     $$('[data-action="alloc-dim"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.d === dim)));
     $$('[data-action="alloc-basis"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.b === basis)));
-    const { total, groups } = allocGroups(dim, basis);
+    // X-ray: only where splitting a fund changes something, and only with a fund whose holdings are known.
+    // (From the concentration card it also opens without one: it groups by company and its country.)
+    const canLook = XRAY_DIMS.includes(dim) && (ui.allocLook || view.calc.positions.some((p) => E.fundContents(p.ticker, data.meta)));
+    const look = canLook && ui.allocLook ? lookNow(basis) : null;
+    const byCompany = Boolean(look && dim === 'ticker');
+    $('#allocXbar').hidden = !canLook;
+    $$('[data-action="alloc-look"]').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.x === '1') === Boolean(look))));
+    $('#allocXdate').textContent = look && look.funds.length ? t('ov.xr.date', { list: fundDates(look.funds) }) : t('ov.xr.hint');
+    $('#allocNote').textContent = t(look ? 'ov.xr.note' : 'ov.al.note');
+    $('#allocFirstTab').textContent = t(byCompany ? 'ov.xr.companies' : 'ov.al.ticker');
+    const { total, groups } = allocGroups(dim, basis, look);
     const pct = (v) => (total > 0 ? (v / total) * 100 : 0);
     const center = $('#allocCenter');
     const showCenter = (g) => {
@@ -1670,7 +1739,7 @@
     const pick = (i) => {
       const g = groups[i];
       if (!g) return;
-      if (dim === 'ticker') {
+      if (dim === 'ticker' && !byCompany) {
         openPosition(g.key);
         return;
       }
@@ -1707,13 +1776,15 @@
     const open = ui.allocOpen.startsWith(`${dim}:`) ? ui.allocOpen.slice(dim.length + 1) : '';
     $('#allocLegend').className = `alloc-legend${dim === 'ticker' ? ' is-titles' : ''}`;
     $('#allocLegend').innerHTML = groups.map((g, i) => {
-      const clickable = dim === 'ticker' ? g.key !== '__other' : g.members.length > 0;
-      const head = dim === 'ticker'
+      const clickable = byCompany || (dim === 'ticker' ? g.key !== '__other' : g.members.length > 0);
+      const head = byCompany
+        ? `<span class="${g.chip ? 'ticker al-chip' : ''}">${esc(g.chip || '')}</span><span class="al-name">${esc(g.name || g.label)}</span>`
+        : dim === 'ticker'
         ? `<span class="ticker al-chip">${esc(g.label)}</span><span class="al-name">${esc(g.name)}</span>`
         : `<span class="al-name">${esc(g.label)} <span class="lg-count">${esc(String(g.members.length))}</span></span>`;
       return `
         <li><button type="button" class="al-item${open === g.key ? ' open' : ''}" data-action="alloc-pick" data-i="${i}"${clickable ? '' : ' disabled'}
-          title="${esc(`${g.label}${g.name ? ` · ${g.name}` : ''} · ${fmtM(g.value)}`)}"${dim === 'ticker' ? '' : ` aria-expanded="${open === g.key}"`}>
+          title="${esc(`${g.label}${g.name && g.name !== g.label ? ` · ${g.name}` : ''} · ${fmtM(g.value)}`)}"${dim === 'ticker' && !byCompany ? '' : ` aria-expanded="${open === g.key}"`}>
           <span class="swatch" style="background:${g.color}"></span>${head}
           <span class="al-pct">${esc(fmtPct1(pct(g.value)))}</span>
           ${dim === 'ticker' ? '' : `<span class="al-val">${esc(fmtM(g.value))}</span>`}
@@ -1739,9 +1810,213 @@
     });
     allocPick = pick;
     const g = groups.find((x) => x.key === open);
-    $('#allocMembers').innerHTML = g ? `<h4 class="mini-title">${esc(g.label)}</h4>${splitMembers(g, total)}` : '';
+    $('#allocMembers').innerHTML = !g ? ''
+      : `<h4 class="mini-title">${esc(byCompany && g.name ? g.name : g.label)}</h4>${byCompany ? companyMembers(g, total) : splitMembers(g, total)}`;
   }
+
+  // "S&P 500, Nasdaq 100: 18. 12. 2026 · FTSE All-World: 30. 11. 2026"
+  function fundDates(funds) {
+    const by = {};
+    funds.forEach((f) => { (by[f.asOf] = by[f.asOf] || []).push(f.index); });
+    return Object.keys(by).sort().reverse().map((d) => `${by[d].join(', ')}: ${fmtDate(d)}`).join(' · ');
+  }
+
+  // Opened company in the X-ray: how much is held directly and how much through each fund.
+  function companyMembers(g, total) {
+    const num = (v) => `<span class="lg-mnum"><strong>${esc(fmtM(v))}</strong><span class="sub">${esc(fmtPct1((v / total) * 100))}</span></span>`;
+    if (g.list) {
+      const shown = g.list.slice(0, 30);
+      const rows = shown.map((c) => `
+        <li><span class="lg-member"><span class="lg-mname"><span class="ticker">${esc(c.symbol)}</span><span class="sub">${esc(c.name)}</span></span>${num(c.value)}</span></li>`).join('');
+      return `<ul class="lg-members">${rows}</ul>${g.list.length > shown.length ? `<p class="alloc-note">${esc(t('ov.xr.listTop', { n: shown.length, all: g.list.length }))}</p>` : ''}`;
+    }
+    const rows = g.parts.slice().sort((a, b) => b.value - a.value).filter((p) => p.value > 0.005).map((p) => `
+      <li><button type="button" class="lg-member" data-action="split-pos" data-ticker="${esc(p.ticker)}" title="${esc(t('ov.openPos'))}">
+        <span class="lg-mname"><span class="ticker">${esc(p.ticker)}</span><span class="sub">${esc(p.fund ? t('ov.xr.via') : t(g.kind ? `ov.xr.kind.${g.kind}` : 'ov.xr.direct'))}</span></span>${num(p.value)}
+      </button></li>`).join('');
+    return `<ul class="lg-members">${rows}</ul>`;
+  }
+
+  // Concentration: biggest company, sector and the dollar against the limits, always by market
+  // value and with ETFs split. The hero shows a short warning when something is over.
+  function renderConcentration() {
+    const look = lookNow('value');
+    const card = $('#concCard');
+    card.hidden = !(look.total > 0);
+    const warn = $('#ovConc');
+    warn.hidden = true;
+    if (card.hidden) return;
+    const rows = E.concentration(look, data.settings.limits, data.meta);
+    const nameOf = (kind, x) => (kind === 'usd' ? t('conc.usdName') : kind === 'sector' ? t(`sec.${x.key}`) : x.name || x.symbol);
+    const dimOf = { title: 'ticker', sector: 'sector', usd: 'ccy' };
+    $('#concBody').innerHTML = rows.map((r) => {
+      const best = r.top[0];
+      const others = r.top.slice(1);
+      return `
+        <div class="conc${r.over ? ' is-over' : ''}">
+          <div class="conc-head"><span>${esc(t(`conc.${r.kind}`))}</span><span class="status ${r.over ? 's-wait' : 's-free'}">${esc(t(r.over ? 'conc.over' : 'conc.ok'))}</span></div>
+          <button type="button" class="conc-main" data-action="conc-open" data-d="${dimOf[r.kind]}" data-key="${esc(best ? best.key : '')}" title="${esc(t('conc.open'))}">
+            <strong>${esc(fmtPct1(r.pct))}</strong><span>${esc(best ? nameOf(r.kind, best) : '—')}</span>
+          </button>
+          <div class="conc-bar" aria-hidden="true"><span style="width:${Math.min(100, r.pct)}%"></span><i style="left:${Math.min(100, r.limit)}%"></i></div>
+          ${others.length ? `<p class="conc-more">${esc(t('conc.also', { list: others.map((x) => `${nameOf(r.kind, x)} ${fmtPct1(x.pct)}`).join(', ') }))}</p>` : ''}
+          <label class="inline-label conc-limit"><span>${esc(t('conc.limit'))}</span>
+            <input type="text" inputmode="decimal" class="input input-xs" data-change="conc-limit" data-k="${r.kind}" value="${esc(localNum(r.limit))}"${isReadonly() ? ' disabled' : ''} /></label>
+        </div>`;
+    }).join('');
+    const open = look.whole.filter((w) => w.kind === 'etf').map((w) => w.ticker);
+    $('#concNote').textContent = t('conc.note') + (open.length ? ` ${t('conc.notSplit', { list: open.join(', ') })}` : '');
+    const over = rows.filter((r) => r.over);
+    warn.hidden = !over.length;
+    if (over.length) {
+      warn.textContent = t('conc.hero', { list: over.map((r) => `${nameOf(r.kind, r.top[0])} ${fmtPct1(r.pct)} (${t('conc.limitShort', { v: `${localNum(r.limit)} %` })})`).join(' · ') });
+    }
+  }
+
   // Positions passing the type filter and the search box (ticker or company name).
+  // Target weights: how to split the next deposit so the portfolio moves to the plan without a
+  // sale, and for titles above the target how much could go tax-free today (holding test).
+  const TARGET_TYPES = ['etf', 'stock', 'crypto'];
+  const MAX_DEPOSIT = 1e7;
+  // The deposit is stored in EUR; the USD view shows it converted.
+  const depositRate = () => (viewCcy() === 'USD' ? usdPer(E.localTodayIso()) : 1);
+
+  function renderTargets() {
+    const V = view.calc;
+    const card = $('#tgtCard');
+    card.hidden = !V.positions.length;
+    if (card.hidden) return;
+    const by = ui.tgtBy;
+    const T = data.settings.targets;
+    const set = T[by];
+    $$('[data-action="tgt-by"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.b === by)));
+    const groups = {};
+    const group = (k) => groups[k] || (groups[k] = { key: k, value: 0, free: 0, price: 0, cfd: false });
+    if (by === 'type') TARGET_TYPES.forEach(group);
+    V.positions.forEach((p) => {
+      const g = group(by === 'type' ? typeOf(p.ticker) : p.ticker);
+      g.value += p.marketValue;
+      g.price = p.currentPrice;
+    });
+    // CFDs at XTB: the holding test may not apply, so they are never counted as exempt here.
+    V.openLots.forEach((l) => {
+      const g = group(by === 'type' ? typeOf(l.ticker) : l.ticker);
+      if (l.broker === 'XTB' && isCfd(l.ticker)) g.cfd = true;
+      else if (l.isFree) g.free += l.marketValue;
+    });
+    // A target of a title that is no longer held stays: the plan can be to buy it again.
+    Object.keys(set).forEach(group);
+    const rate = depositRate();
+    const plan = E.depositPlan(Object.values(groups).map((g) => ({ ...g, target: set[g.key] || null })), T.deposit * rate);
+    const rows = plan.rows.filter((r) => by === 'type' || set[r.key]).sort((a, b) => (by === 'type' ? TARGET_TYPES.indexOf(a.key) - TARGET_TYPES.indexOf(b.key) : b.target - a.target || b.value - a.value));
+    const off = isReadonly() ? ' disabled' : '';
+    const dep = $('#tgtDeposit');
+    dep.value = T.deposit ? localNum(E.round(T.deposit * rate, 2)) : '';
+    dep.disabled = isReadonly();
+    $('#tgtDepositLabel').textContent = t('tgt.deposit', { c: viewCcy() === 'USD' ? '$' : '€' });
+    const free = plan.rows.filter((r) => !set[r.key]).sort((a, b) => b.value - a.value);
+    $('#tgtAddBox').hidden = by === 'type' || isReadonly() || !free.length;
+    const picked = $('#tgtAdd').value;
+    $('#tgtAdd').innerHTML = free.map((r) => `<option value="${esc(r.key)}">${esc(`${r.key} · ${fmtPct1(r.now)}`)}</option>`).join('');
+    if (free.some((r) => r.key === picked)) $('#tgtAdd').value = picked;
+    const L = (k) => esc(t(k));
+    const nameOf = (k) => (by === 'type' ? t(`type.${k}`) : (data.meta[k] && data.meta[k].name) || '');
+    const hasDeposit = T.deposit > 0 && plan.valid;
+    $('#tgtTable').hidden = !rows.length;
+    $('#tgtBody').innerHTML = rows.map((r) => {
+      const over = r.gap !== null && r.gap < -0.005 ? -r.gap : 0;
+      const sellFree = Math.min(over, r.free);
+      const units = by === 'ticker' && r.buy > 0.005 && r.price > 0 ? t('tgt.units', { n: fmtQty(r.buy / r.price) }) : '';
+      return `
+        <tr>
+          <td class="cell-head" data-label="${L(by === 'type' ? 'ov.al.type' : 'col.ticker')}">${by === 'type' ? `<strong>${esc(nameOf(r.key))}</strong>` : `<span class="ticker">${esc(r.key)}</span>${nameOf(r.key) ? `<span class="sub">${esc(nameOf(r.key))}</span>` : ''}`}</td>
+          <td class="num" data-label="${L('tgt.now')}">${esc(fmtPct1(r.now))}</td>
+          <td class="num" data-label="${L('tgt.target')}"><input class="price-input tgt-input" type="text" inputmode="decimal" data-change="tgt" data-k="${esc(r.key)}" value="${r.target ? esc(localNum(r.target)) : ''}" placeholder="—" aria-label="${esc(`${t('tgt.target')} ${by === 'type' ? nameOf(r.key) : r.key}`)}"${off} /></td>
+          <td class="num" data-label="${L('tgt.buy')}">${hasDeposit && r.buy > 0.005 ? `<strong class="gain">${esc(fmtM(r.buy))}</strong>${units ? `<span class="sub">${esc(units)}</span>` : ''}` : '—'}</td>
+          <td class="num" data-label="${L('tgt.after')}">${esc(hasDeposit ? fmtPct1(r.after) : '—')}</td>
+          <td class="num" data-label="${L('tgt.over')}">${over && plan.valid ? `<strong>${esc(fmtM(over))}</strong><span class="sub">${esc(sellFree > 0.005 ? t('tgt.free', { v: fmtM(sellFree) }) : t(r.cfd ? 'tgt.cfd' : 'tgt.noFree'))}</span>` : '—'}</td>
+        </tr>`;
+    }).join('');
+    const sumEl = $('#tgtSum');
+    sumEl.classList.toggle('loss', !plan.valid);
+    sumEl.textContent = !rows.some((r) => r.target)
+      ? t('tgt.empty')
+      : !plan.valid
+        ? t('tgt.tooMuch', { v: fmtPct1(plan.targetSum) })
+        : [t('tgt.sum', { v: fmtPct1(plan.targetSum) }), hasDeposit && plan.left > 0.005 ? t('tgt.left', { v: fmtM(plan.left) }) : ''].filter(Boolean).join(' ');
+  }
+
+  // Risk of the chosen period: weekly volatility, beta and the way below the last peak.
+  function renderRisk(period) {
+    const R = E.riskStats(period.points, view.calc.today);
+    const P = E.drawdown(period.points);
+    const B = E.drawdown(period.points, 'bench');
+    const num = (v) => localNum(E.round(v, 2).toFixed(2));
+    const short = t('risk.short', { n: R.weeks });
+    const cell = (label, value, sub) => `
+      <article class="stat"><span class="kpi-label">${esc(label)}</span><strong>${esc(value)}</strong><span class="kpi-sub">${esc(sub)}</span></article>`;
+    const hasB = B.series.some((v) => v !== null);
+    $('#riskStats').innerHTML = [
+      cell(t('risk.vol'), R.vol === null ? '—' : fmtPct1(R.vol * 100), R.vol === null ? short : R.benchVol === null ? t('risk.weeks', { n: R.weeks }) : t('perf.vsBench', { v: fmtPct1(R.benchVol * 100) })),
+      cell(t('risk.beta'), R.beta === null ? '—' : num(R.beta), R.beta === null ? t('risk.short', { n: R.benchWeeks }) : t('risk.betaSub', { v: num(R.beta), s: benchLabel() })),
+      cell(t('perf.dd'), fmtPct1(P.max * 100), P.to ? `${fmtDate(P.from)} – ${fmtDate(P.to)}${hasB ? ` · ${t('perf.vsBench', { v: fmtPct1(B.max * 100) })}` : ''}` : t('risk.noDrop')),
+      cell(t('risk.now'), fmtPct1(P.now * 100), !P.to ? t('risk.atPeak') : P.back ? t('risk.back', { date: fmtDate(P.back) }) : t('risk.notBack', { date: fmtDate(P.from) })),
+    ].join('');
+    const points = period.points.map((p, i) => ({ ...p, dd: P.series[i], ddBench: B.series[i] }));
+    perfChart('chartDd', { ...period, points }, 'dd');
+  }
+
+  // Profit of titles quoted in USD split into the share price and the dollar rate (always EUR).
+  let fxTriedAt = 0;
+  function renderFxEffect() {
+    const card = $('#fxCard');
+    const usd = calc.positions.filter((p) => E.currencyOf(p.ticker, data.meta) === 'USD');
+    card.hidden = !usd.length;
+    if (!usd.length) return;
+    const ready = usdCovers();
+    $('#fxBody').hidden = !ready;
+    $('#fxWait').hidden = ready;
+    // Missing or old rates are loaded (again after a failure in 10 minutes); old ones are shown meanwhile.
+    const failed = Date.now() - fxTriedAt < 10 * 60 * 1000 && !usdLoading;
+    if (!usdFresh() && !failed) {
+      fxTriedAt = Date.now();
+      ensureUsd().then(() => { if (ui.tab === 'performance') renderFxEffect(); });
+    }
+    if (!ready) {
+      $('#fxWait').textContent = t(failed ? 'ccy.noRates' : 'ccy.loading');
+      return;
+    }
+    const priceDate = {};
+    // Without a downloaded price the value is the last trade price: its own day gives the rate.
+    usd.forEach((p) => {
+      const last = data.transactions.filter((x) => x.type !== 'SPLIT' && E.cleanTicker(x.ticker) === p.ticker).reduce((d, x) => (x.date > d ? x.date : d), '');
+      priceDate[p.ticker] = p.priceSrc === 'trade' ? last || calc.today : p.priceAt || calc.today;
+    });
+    const rateDays = usdFx.dates.filter((x) => x <= calc.today);
+    const rateAt = rateDays.length ? rateDays[rateDays.length - 1] : usdFx.dates[0];
+    const R = E.currencyEffect(
+      calc.openLots.filter((l) => priceDate[l.ticker]).map((l) => ({ ticker: l.ticker, date: l.date, cost: l.costBasis, value: l.marketValue, priceDate: priceDate[l.ticker] })),
+      usdPer,
+    );
+    const pct = (v, c) => (c > 0 ? fmtPct((v / c) * 100, true) : '');
+    const cell = (label, v, sub) => `
+      <article class="stat"><span class="kpi-label">${esc(label)}</span><strong class="${plClass(v)}">${esc(fmtSignedEur(v))}</strong><span class="kpi-sub">${esc(sub)}</span></article>`;
+    $('#fxStats').innerHTML = [
+      cell(t('fxe.total'), R.total, t('fxe.ofCost', { v: pct(R.total, R.cost) })),
+      cell(t('fxe.price'), R.price, t('fxe.ofCost', { v: pct(R.price, R.cost) })),
+      cell(t('fxe.fx'), R.fx, `${t('fxe.ofCost', { v: pct(R.fx, R.cost) })} · ${t('fxe.rate', { rate: localNum(E.round(usdPer(rateAt), 4)), date: fmtDate(rateAt) })}`),
+    ].join('');
+    const L = (k) => esc(t(k));
+    $('#fxListSum').textContent = t('fxe.list', { n: R.rows.length });
+    $('#fxRows').innerHTML = R.rows.map((r) => `
+      <tr>
+        <td class="cell-head" data-label="${L('col.ticker')}"><span class="ticker">${esc(r.ticker)}</span></td>
+        ${plCell(t('fxe.total'), r.total, r.cost > 0 ? (r.total / r.cost) * 100 : 0)}
+        ${plCell(t('fxe.price'), r.price, r.cost > 0 ? (r.price / r.cost) * 100 : 0)}
+        ${plCell(t('fxe.fx'), r.fx, r.cost > 0 ? (r.fx / r.cost) * 100 : 0)}
+      </tr>`).join('');
+  }
+
   function shownPositions() {
     const nameOf = (tk) => (data.meta[tk] && data.meta[tk].name) || '';
     const q = ui.posSearch.trim().toLowerCase();
@@ -1900,13 +2175,14 @@
   function renderPerformance() {
     syncCcyButtons();
     renderTickers();
+    renderFxEffect();
     const V = view.calc;
     const tw = V.twr;
     const ready = Boolean(tw && tw.points.length > 1);
     $('#perfSetup').hidden = ready;
     $('#perfContent').hidden = !ready;
     if (!ready) {
-      Object.keys(charts).filter((k) => k.startsWith('chartTwr') || k === 'chartValue').forEach(destroyChart);
+      Object.keys(charts).filter((k) => k.startsWith('chartTwr') || k === 'chartValue' || k === 'chartDd').forEach(destroyChart);
       return;
     }
     const pts = tw.points;
@@ -1956,6 +2232,7 @@
     $('#perfPeriod').innerHTML = periodSummary(period);
     perfChart('chartTwr', period, 'twr');
     perfChart('chartValue', period, 'value');
+    renderRisk(period);
 
     const years = E.yearlyReturns(pts);
     $('#perfYearsBody').innerHTML = years
@@ -4044,7 +4321,9 @@
       return;
     }
     const own = profiles.active === 'me' ? data : normalizeData(JSON.parse(safeGet(dataKey('me')) || '{}'));
-    const payload = { ...own, owner: me.name, exportedAt: new Date().toISOString(), app: 'fifo-tracker', shared: true };
+    // The buying plan (target weights, deposit) stays private.
+    const settings = { ...own.settings, targets: emptyData().settings.targets };
+    const payload = { ...own, settings, owner: me.name, exportedAt: new Date().toISOString(), app: 'fifo-tracker', shared: true };
     download(`portfolio-${slug(me.name)}-${E.localTodayIso()}.json`, JSON.stringify(payload), 'application/json');
     toast(t('prof.shared'), 'success');
   }
@@ -4149,6 +4428,33 @@
   // Events
   // ---------------------------------------------------------------------------
 
+  // Redraw after an edited field in a rebuilt list: waits until the click or Tab that ended the
+  // edit has moved the focus, then puts the focus back on the same field of the new list.
+  let pointerDown = false;
+  function redrawKeepingFocus(draw) {
+    const run = () => {
+      const el = document.activeElement;
+      const { change, k } = (el && el.dataset) || {};
+      const box = el && el.closest ? el.closest('#concBody, #tgtBody') : null;
+      const controls = () => $$('button, input').filter((x) => box.contains(x));
+      const at = box ? controls().indexOf(el) : -1;
+      draw();
+      if (!box || document.contains(el)) return;
+      const again = (change && k && controls().find((x) => x.dataset.change === change && x.dataset.k === k)) || controls()[at];
+      if (again) { again.focus({ preventScroll: true }); if (again.select) again.select(); }
+    };
+    if (pointerDown) document.addEventListener('pointerup', () => setTimeout(run, 0), { once: true });
+    else setTimeout(run, 0);
+  }
+
+  function setTarget(by, key, val) {
+    const next = { ...data.settings.targets[by] };
+    if (val > 0) next[key] = val;
+    else delete next[key];
+    data.settings.targets = { ...data.settings.targets, [by]: next };
+    save();
+  }
+
   const actions = {
     import: () => $('#fileInput').click(),
     restore: () => $('#restoreInput').click(),
@@ -4228,6 +4534,35 @@
     'alloc-dim': (el) => {
       ui.allocDim = el.dataset.d;
       renderAllocation();
+    },
+    'alloc-look': (el) => {
+      ui.allocLook = el.dataset.x === '1';
+      ui.allocOpen = '';
+      renderAllocation();
+    },
+    // From a limit to the matching X-ray view, with the group opened.
+    'conc-open': (el) => {
+      ui.allocDim = el.dataset.d;
+      ui.allocLook = true;
+      ui.allocBasis = 'value';
+      ui.allocOpen = `${el.dataset.d}:${el.dataset.key}`;
+      renderAllocation();
+      $('.alloc-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    },
+    'conc-show': () => $('#concCard').scrollIntoView({ behavior: 'smooth', block: 'center' }),
+    'tgt-by': (el) => {
+      ui.tgtBy = el.dataset.b === 'type' ? 'type' : 'ticker';
+      renderTargets();
+    },
+    // A new target starts at today's weight, rounded, ready to be changed.
+    'tgt-add': () => {
+      const k = $('#tgtAdd').value;
+      const p = view.calc.positions.find((x) => x.ticker === k);
+      if (!p) return;
+      setTarget('ticker', k, Math.min(100, Math.max(1, Math.round(p.weightPct))));
+      renderTargets();
+      const input = $$('#tgtBody .tgt-input').find((x) => x.dataset.k === k);
+      if (input) { input.focus({ preventScroll: true }); input.select(); }
     },
     'alloc-basis': (el) => {
       ui.allocBasis = el.dataset.b === 'cost' ? 'cost' : 'value';
@@ -4335,6 +4670,8 @@
   };
 
   function bindEvents() {
+    document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+    ['pointerup', 'pointercancel'].forEach((k) => document.addEventListener(k, () => { pointerDown = false; }, true));
     document.addEventListener('click', (e) => {
       const tabBtn = e.target.closest('[data-tab]');
       if (tabBtn) {
@@ -4446,6 +4783,26 @@
         data.settings.benchSymbol = E.cleanMapping({ symbol: el.value }).symbol || 'ETR:VWCE';
         save();
         renderPrices();
+      } else if (kind === 'tgt') {
+        // Empty or 0 removes the target; anything that is not 0–100 is ignored.
+        const val = el.value.trim() === '' ? 0 : E.parseNum(el.value);
+        if (Number.isFinite(val) && val >= 0 && val <= 100) setTarget(ui.tgtBy, el.dataset.k, E.round(val, 2));
+        redrawKeepingFocus(renderTargets);
+      } else if (kind === 'tgt-deposit') {
+        const val = el.value.trim() === '' ? 0 : E.parseNum(el.value) / depositRate();
+        if (Number.isFinite(val) && val >= 0 && val <= MAX_DEPOSIT) {
+          data.settings.targets = { ...data.settings.targets, deposit: val };
+          save();
+        }
+        redrawKeepingFocus(renderTargets);
+      } else if (kind === 'conc-limit') {
+        const val = E.parseNum(el.value);
+        const k = el.dataset.k;
+        if (Number.isFinite(val) && val >= 1 && val <= 100 && k in E.LIMITS) {
+          data.settings.limits = { ...data.settings.limits, [k]: val };
+          save();
+        }
+        redrawKeepingFocus(renderConcentration);
       } else if (kind === 'div-rate') {
         const val = E.parseNum(el.value);
         if (Number.isFinite(val) && val >= 0 && val <= 100) {
@@ -4521,7 +4878,7 @@
     mode = decideMode(params);
     if (mode === 'demo') {
       // Public showcase: always the generated sample portfolio, nothing read or stored.
-      data = normalizeData(window.FT.demo.build(E.localTodayIso(), E.addDays));
+      data = normalizeData({ ...window.FT.demo.build(E.localTodayIso(), E.addDays), settings: { targets: window.FT.demo.targets } });
       data.demo = true;
     } else {
       loadProfiles();
