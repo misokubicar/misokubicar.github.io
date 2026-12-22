@@ -19,15 +19,15 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=31" />
+  <link rel="stylesheet" href="styles.css?v=32" />
 
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js?sri=1" integrity="sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4" crossorigin="anonymous"></script>
-  <script defer src="i18n.js?v=31"></script>
-  <script defer src="instruments.js?v=31"></script>
-  <script defer src="etf-holdings.js?v=31"></script>
-  <script defer src="engine.js?v=31"></script>
-  <script defer src="demo.js?v=31"></script>
-  <script defer src="app.js?v=31"></script>
+  <script defer src="i18n.js?v=32"></script>
+  <script defer src="instruments.js?v=32"></script>
+  <script defer src="etf-holdings.js?v=32"></script>
+  <script defer src="engine.js?v=32"></script>
+  <script defer src="demo.js?v=32"></script>
+  <script defer src="app.js?v=32"></script>
 </head>
 <body>
   <header class="topbar">
@@ -632,14 +632,14 @@
                   <th class="num" data-i18n="years.base"></th>
                   <th class="num" data-i18n="years.tax"></th>
                   <th class="num" data-i18n="years.health"></th>
-                  <th class="num" data-i18n="years.other"></th>
+                  <th class="num" id="yearsDivHead" data-i18n="years.div" hidden></th>
                   <th class="num" data-i18n="years.pay"></th>
                 </tr>
               </thead>
               <tbody id="yearsBody"></tbody>
             </table>
           </div>
-          <p class="note pad-note" data-i18n="years.note"></p>
+          <p class="note pad-note"><span id="yearsDivOk" data-i18n="years.divOk" hidden></span> <span data-i18n="years.note"></span></p>
         </article>
         <article class="card" id="filingCard">
           <header class="card-head wrap-head">

@@ -5,7 +5,7 @@
  * - Libraries from CDNs: served from cache and refreshed in the background.
  * - Exchange rates, price sheets and anything else: always network, never cached.
  */
-const CACHE = 'my-tracker-v31';
+const CACHE = 'my-tracker-v32';
 const SCOPE = new URL('./', self.location).pathname;
 const CORE = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 const LIB_HOSTS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'cdn.sheetjs.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
@@ -13,7 +13,7 @@ const LIB_HOSTS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'cdn.sheetjs.com'
 // Never an old copy from the browser's HTTP cache.
 const fresh = (url) => new Request(url, { cache: 'reload' });
 
-// The page's own scripts and styles (…?v=31), read from the page, so the app opens offline right
+// The page's own scripts and styles (…?v=32), read from the page, so the app opens offline right
 // after an update: the old worker's cache, which got them first, is deleted on activation.
 function addVersioned(cache) {
   return fetch('./index.html', { cache: 'no-store' })

@@ -266,9 +266,8 @@ main.wrap { display: flex; flex-direction: column; gap: 18px; padding-top: 22px;
 .kpi-sub { font-size: 11.5px; color: var(--ink-3); line-height: 1.4; }
 .stat-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .stat-row-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-#divStats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-@media (max-width: 1080px) { #divStats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 760px) { #divStats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+#divStats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1080px) { #divStats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .chart-lg { height: 320px; }
 #perfContent { gap: 16px; }
 @media (max-width: 1080px) { .stat-row-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
@@ -423,7 +422,7 @@ main.wrap { display: flex; flex-direction: column; gap: 18px; padding-top: 22px;
 .lot-status .sub { margin-top: 2px; }
 
 /* ---------- Tax filing, simulation, tips, forecast ---------- */
-.filing { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.filing { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .filing > .note { grid-column: 1 / -1; padding: 0; }
 .fl-sec { background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .fl-sec h4 { font-size: 14px; font-weight: 600; }

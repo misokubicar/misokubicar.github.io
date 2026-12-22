@@ -2968,7 +2968,6 @@
     const ys = new Set();
     calc.realized.forEach((r) => ys.add(r.year));
     data.dividends.forEach((d) => ys.add(d.date.slice(0, 4)));
-    data.income.forEach((x) => ys.add(x.date.slice(0, 4)));
     return Array.from(ys).sort().reverse();
   }
 
@@ -3022,13 +3021,6 @@
           ${line(t('file.divTotal'), `${fmtEur(divTot.gross)} · ${t('col.withheld').toLowerCase()} ${fmtEur(divTot.tax)}`)}
           ${line(t('file.divTopup'), fmtEur(divTot.topup), 'fl-strong')}
         </section>
-        <section class="fl-sec">
-          <h4>${esc(t('file.intTitle'))}</h4>
-          <p class="help">${esc(t('file.intWhere'))}</p>
-          ${line(t('file.intGross'), fmtEur(f.interest.gross), '', plural('div.entries', f.interest.count))}
-          ${line(t('file.intWithheld'), fmtEur(f.interest.withheld))}
-          ${line(t('file.intTax'), fmtEur(f.interest.skTax), 'fl-strong')}
-        </section>
         <p class="note">${esc(t('file.disclaimer'))}</p>
       </div>`;
   }
@@ -3048,9 +3040,6 @@
         [`${t('file.divTitle')} ${d.country}`, t('col.withheld'), d.tax],
         [`${t('file.divTitle')} ${d.country}`, t('col.topup'), d.topup],
       ]),
-      [t('file.intTitle'), t('file.intGross'), f.interest.gross],
-      [t('file.intTitle'), t('file.intWithheld'), f.interest.withheld],
-      [t('file.intTitle'), t('file.intTax'), f.interest.skTax],
     ];
     csvExport(`danovy-podklad-${f.year}.csv`, [t('file.section'), t('file.item'), 'EUR'], rows);
   }
@@ -3257,7 +3246,7 @@
   // Tab: Sales & tax
   // ---------------------------------------------------------------------------
 
-  // Every year with a sale, dividend or interest, plus the running year.
+  // Every year with a sale or a dividend, plus the running year.
   function overviewYears() {
     const ys = new Set(filingYears());
     ys.add(calc.today.slice(0, 4));
@@ -3270,11 +3259,17 @@
 
   function renderYears() {
     const running = calc.today.slice(0, 4);
-    $('#yearsBody').innerHTML = overviewYears().map((y) => {
+    // Cash interest is imported but left out here (the user does not track it). The dividend column
+    // appears only when some dividend was taxed at less than the Slovak rate, so there is something to pay.
+    const list = overviewYears().map((y) => {
       const f = filingFor(y);
-      const s = f.securities;
-      const other = sum(f.dividends, (d) => d.topup) + f.interest.skTax;
-      const pay = s.tax + s.health + other;
+      return { y, s: f.securities, div: sum(f.dividends, (d) => d.topup) };
+    });
+    const hasDiv = list.some((r) => r.div >= 0.005);
+    $('#yearsDivHead').hidden = !hasDiv;
+    $('#yearsDivOk').hidden = hasDiv || !data.dividends.length;
+    $('#yearsBody').innerHTML = list.map(({ y, s, div }) => {
+      const pay = s.tax + s.health + div;
       const active = y === ui.filingYear;
       return `
         <tr class="year-row${active ? ' active' : ''}" data-action="pick-year" data-year="${esc(y)}" tabindex="0" aria-current="${active}">
@@ -3284,7 +3279,7 @@
           <td class="num" data-label="${esc(t('years.base'))}">${esc(fmtEur(s.base))}</td>
           <td class="num" data-label="${esc(t('years.tax'))}">${esc(fmtEur(s.tax))}</td>
           <td class="num" data-label="${esc(t('years.health'))}">${esc(fmtEur(s.health))}<span class="sub">${esc(localNum(s.healthRatePct))} %</span></td>
-          <td class="num" data-label="${esc(t('years.other'))}">${esc(fmtEur(other))}</td>
+          ${hasDiv ? `<td class="num" data-label="${esc(t('years.div'))}">${esc(fmtEur(div))}</td>` : ''}
           <td class="num strong" data-label="${esc(t('years.pay'))}">${esc(fmtEur(pay))}</td>
         </tr>`;
     }).join('');
@@ -3431,10 +3426,6 @@
       stat(t('div.withheld'), rep.sum.tax, t('div.avgRate', { pct: fmtPct(rep.avgRatePct) })),
       stat(t('div.net'), rep.sum.net, t('div.netSub'), 'accent-good'),
       stat(t('div.topup'), rep.sum.topup, t('div.topupSub'), 'accent-warn'),
-      (() => {
-        const inc = data.income.filter((x) => ui.divYear === 'ALL' || x.date.startsWith(ui.divYear));
-        return stat(t('inc.title'), sum(inc, (x) => x.netEur), plural('inc.sub', inc.length, { tax: fmtEur(sum(inc, (x) => x.taxEur)) }));
-      })(),
     ].join('');
 
     // Monthly bars with every month present, so gaps read as gaps.
