@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Case study: FIFO Portfolio &amp; Tax Tracker | Michal Kubičár</title>
+<meta name="description" content="How I turned exports from two brokers into tax-ready figures: requirements, process, trade-offs and testing.">
+<meta name="theme-color" content="#060608">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f0f13' stroke='%233b82f6' stroke-width='3'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23f4f4f6' font-family='system-ui,sans-serif' font-weight='700' font-size='28'%3EMK%3C/text%3E%3C/svg%3E" />
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="canonical" href="https://misokubicar.github.io/case-study/">
+<meta property="og:title" content="Case study: Turning broker exports into tax-ready figures">
+<meta property="og:description" content="Requirements, process, trade-offs and testing behind my FIFO portfolio tracker.">
+<meta property="og:type" content="article"><meta property="og:url" content="https://misokubicar.github.io/case-study/">
+<meta property="og:image" content="https://misokubicar.github.io/og-image.png"><meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#060608;--surface:#0f0f13;--border:rgba(255,255,255,.08);--t1:#f4f4f6;--t2:#a1a1aa;--t3:#8b8b94;--accent:#3b82f6;--em:#10b981;--mono:'JetBrains Mono',monospace}
+*{box-sizing:border-box;margin:0;padding:0}html{color-scheme:dark}
+body{background:radial-gradient(ellipse 80% 700px at 50% -120px,rgba(59,130,246,.1),transparent 70%) var(--bg);color:var(--t1);font:16px/1.65 Inter,'Segoe UI',sans-serif;-webkit-font-smoothing:antialiased}
+.w{max-width:960px;margin:0 auto;padding:24px 20px 72px}
+a{color:inherit;text-decoration:none}
+.back{display:inline-block;font:12px var(--mono);color:var(--t2);border:1px solid var(--border);border-radius:99px;padding:9px 15px;background:var(--surface)}
+header{padding:52px 0 32px;max-width:760px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px}.langs{display:flex;border:1px solid var(--border);border-radius:99px;padding:3px;background:var(--surface)}.langs button{font:600 11.5px var(--mono);color:var(--t3);background:none;border:1px solid transparent;border-radius:99px;min-width:40px;padding:7px 10px;cursor:pointer}.langs button:hover{color:var(--t1)}.langs button[aria-pressed=true]{color:var(--t1);background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.12)}
+a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.btn:not(.p):hover,.back:hover{border-color:rgba(255,255,255,.25);color:var(--t1)}.btn.p:hover{background:#fff}.note{font-size:13px;color:var(--t3);margin-top:10px}
+.eye{font:500 12.5px var(--mono);color:var(--accent);margin-bottom:10px}
+h1{font-size:clamp(30px,5vw,46px);letter-spacing:-.035em;line-height:1.1;margin-bottom:18px;text-wrap:balance}
+h2{font-size:26px;letter-spacing:-.025em;line-height:1.25;margin-bottom:12px}h3{font-size:16.5px;letter-spacing:-.01em;margin-bottom:6px}
+p{color:var(--t2);max-width:66ch}.lead{font-size:18px}p b{color:var(--t1);font-weight:600}
+.btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:24px}.btn{border:1px solid var(--border);border-radius:10px;padding:11px 17px;font-weight:600;font-size:14.5px}.btn.p{background:var(--t1);color:#0a0a0c}
+.facts{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--border);border-radius:16px;background:var(--surface);overflow:hidden}
+.facts div{padding:18px 20px;border-left:1px solid var(--border)}.facts div:first-child{border:0}.facts b{display:block;font:600 21px var(--mono);letter-spacing:-.03em}.facts span{font-size:13px;color:var(--t3);line-height:1.4;display:block;margin-top:2px}
+figure{margin:28px 0 0}figure img{display:block;width:100%;height:auto;border:1px solid var(--border);border-radius:16px}figcaption{font-size:13px;color:var(--t3);margin-top:10px}
+section{margin-top:68px}
+.flow{display:grid;grid-template-columns:repeat(5,1fr);gap:26px;margin-top:24px}
+.step{position:relative;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px}
+.step:not(:last-child)::after{content:"→";position:absolute;right:-21px;top:50%;transform:translateY(-50%);color:var(--t3)}
+.step small{font:500 11.5px var(--mono);color:var(--t3)}.step h3{font-size:15px;margin:4px 0}.step p{font-size:13.5px;line-height:1.5}
+.step.end{border-color:rgba(16,185,129,.35);background:rgba(16,185,129,.08)}
+table{width:100%;border-collapse:collapse;margin-top:20px;font-size:15px}th{font:500 12px var(--mono);color:var(--t3);text-align:left;padding:0 16px 10px 0}td{border-top:1px solid var(--border);padding:14px 16px 14px 0;color:var(--t2);vertical-align:top;line-height:1.5}td:first-child{color:var(--t1);font-weight:500;width:31%}
+.dec{border-top:1px solid var(--border);padding:20px 0;display:grid;grid-template-columns:260px 1fr;gap:28px}.dec:first-of-type{margin-top:16px}.dec p+p{margin-top:6px}.dec .t{color:var(--t3);font-size:14.5px}
+.bug{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:24px;margin-top:22px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:36px}
+@media(max-width:760px){figure img{max-width:360px;margin:0 auto}header{padding:36px 0 26px}.facts{grid-template-columns:1fr 1fr}.facts div{padding:15px 16px;min-width:0;overflow-wrap:break-word;hyphens:auto}.facts b{font-size:19px}.facts div:nth-child(3){border-left:0}.facts div:nth-child(n+3){border-top:1px solid var(--border)}.flow{grid-template-columns:1fr;gap:28px}.step:not(:last-child)::after{content:"↓";right:auto;left:50%;top:auto;bottom:-28px;transform:translateX(-50%)}.dec,.two{grid-template-columns:1fr;gap:8px}.two{gap:40px}section{margin-top:52px}thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}tr{display:block;border-top:1px solid var(--border);padding:14px 0}td{display:block;border:0;padding:0}td:first-child{width:auto;margin-bottom:4px}td:last-child{font-size:14px;color:var(--t3);margin-top:4px}td:last-child::before{content:"Check: "}:lang(sk) td:last-child::before{content:"Overenie: "}:lang(de) td:last-child::before{content:"Prüfung: "}}
+</style></head><body><div class="w">
+<div class="top"><a class="back" href="../" data-t>← Portfolio</a><div class="langs" role="group" aria-label="Language"><button type="button" data-lang="en" lang="en" aria-label="English" aria-pressed="true">EN</button><button type="button" data-lang="sk" lang="sk" aria-label="Slovenčina" aria-pressed="false">SK</button><button type="button" data-lang="de" lang="de" aria-label="Deutsch" aria-pressed="false">DE</button></div></div>
+<main><header><div class="eye" data-t>Case study · Personal project · December 2026</div>
+<h1 data-t>Turning broker exports into tax-ready figures</h1>
+<p class="lead" data-t>I invest through two brokers. Neither export told me which shares I could already sell tax-free in Slovakia. I defined the rules, designed the process and used AI tools to build an app that answers it for every single purchase.</p>
+<div class="btns"><a class="btn p" id="demo" href="../fifo-tracker/?demo=1&amp;lang=en" data-t>Open the live demo</a><a class="btn" href="mailto:misokubicar@gmail.com" data-t>Email me</a></div></header>
+<div class="facts"><div><b data-t>2</b><span data-t>brokers with different file formats</span></div><div><b data-t>118 / 118</b><span data-t>sales totals by stock, broker and year matched a second calculation</span></div><div><b data-t>≤ €0.003</b><span data-t>largest difference in any total</span></div><div><b data-t>127</b><span data-t>automated checks of the calculations</span></div></div>
+<p class="note" data-t>Comparison and checks run on my own broker exports and on edge cases, December 2026.</p>
+<figure><picture><source id="sm" media="(max-width:760px)" srcset="lots-mobile-en.webp" width="780" height="1500"><img id="lg" src="lots-en.webp" width="1800" height="1170" alt="Tracker screen listing purchases and the date each one becomes tax-free, sample data"></picture><figcaption data-t>Every purchase with its own tax-free date. All data shown is made up.</figcaption></figure>
+
+<section><h2 data-t>The problem</h2><p data-t>In Slovakia, profit from shares held for more than a year can be exempt from tax. With regular buying, one stock has many purchase dates, and each sale has to be matched to the oldest shares first. <b>Doing this by hand across two brokers is slow and easy to get wrong.</b></p></section>
+
+<section><h2 data-t>The process</h2><p data-t>Five steps from a raw broker file to a tax figure.</p>
+<div class="flow"><div class="step"><small>1</small><h3 data-t>Import</h3><p data-t>Exports from XTB and Trading 212</p></div><div class="step"><small>2</small><h3 data-t>Clean</h3><p data-t>Remove duplicates, align dates, convert to euros</p></div><div class="step"><small>3</small><h3 data-t>Match</h3><p data-t>Pair each sale with the oldest purchase</p></div><div class="step"><small>4</small><h3 data-t>Apply rules</h3><p data-t>One-year test, tax and dividend rules</p></div><div class="step end"><small>5</small><h3 data-t>Report</h3><p data-t>Figures for the tax return, by year</p></div></div></section>
+
+<section><h2 data-t>From need to rule</h2><table role="table"><thead><tr role="row"><th role="columnheader" data-t>What I needed</th><th role="columnheader" data-t>Rule in the app</th><th role="columnheader" data-t>How it was checked</th></tr></thead><tbody>
+<tr role="row"><td role="cell" data-t>Know what I can sell tax-free</td><td role="cell" data-t>A purchase is tax-free from the day after its first anniversary</td><td role="cell" data-t>Edge cases such as 29 February</td></tr>
+<tr role="row"><td role="cell" data-t>Correct profit per sale</td><td role="cell" data-t>Oldest shares first, separately for each broker</td><td role="cell" data-t>Second calculation written in Python</td></tr>
+<tr role="row"><td role="cell" data-t>Import the same file twice safely</td><td role="cell" data-t>Each trade is recognised by its broker ID</td><td role="cell" data-t>Second import of real exports added nothing</td></tr>
+<tr role="row"><td role="cell" data-t>Keep my finances private</td><td role="cell" data-t>Trades are stored only on the device, the public site runs a demo</td><td role="cell" data-t>Demo mode does not store trades</td></tr></tbody></table></section>
+
+<section><h2 data-t>Decisions and trade-offs</h2>
+<div class="dec"><h3 data-t>No server</h3><div><p data-t>Trades and amounts are stored only on the phone or laptop.</p><p class="t" data-t>The cost: devices don't sync, so moving data needs a backup file.</p></div></div>
+<div class="dec"><h3 data-t>Warn when the law is unclear</h3><div><p data-t>Some products don't fit the exemption clearly. The app marks them for a tax adviser.</p><p class="t" data-t>The cost: the user still has to resolve those cases.</p></div></div>
+<div class="dec"><h3 data-t>Free price data</h3><div><p data-t>The source allows 25 requests a day, so only stocks currently held are updated.</p><p class="t" data-t>The cost: history is weekly, so returns are approximate.</p></div></div></section>
+
+<section><h2 data-t>The bug that mattered most</h2><div class="bug"><p data-t><b>Both brokers export times in UTC.</b> A trade made just after midnight in Slovakia carried the previous day's date, which could move the tax-free date by a day. The app now uses Slovak calendar days, saved trades were corrected and the comparison was run again.</p></div></section>
+
+<section class="two"><div><h2 data-t>How I worked with AI</h2><p data-t>AI wrote most of the code. I set the requirements, supplied real exports and decided the priorities. The core calculations were accepted only after they matched a second, separately written calculation.</p></div><div><h2 data-t>What I took from it</h2><p data-t>Writing the rules down took more thought than building screens. The most useful tests came from real files, because sample data never contained the awkward cases.</p></div></section></main>
+</div>
+<script>
+(() => {
+  const TR = {
+ "sk": [
+  "← Portfólio",
+  "Prípadová štúdia · Osobný projekt · December 2026",
+  "Z exportov od brokerov čísla do daňového priznania",
+  "Investujem cez dvoch brokerov. Ani jeden export mi nepovedal, ktoré akcie už môžem na Slovensku predať bez dane. Určil som pravidlá, navrhol proces a pomocou AI nástrojov postavil appku, ktorá na to odpovie pri každom jednom nákupe.",
+  "Otvoriť demo",
+  "Napísať e-mail",
+  "2",
+  "brokeri s odlišným formátom súborov",
+  "118 / 118",
+  "súčtov predajov podľa akcie, brokera a roka sedelo s druhým výpočtom",
+  "≤ 0,003 €",
+  "najväčší rozdiel v ktoromkoľvek súčte",
+  "127",
+  "automatických kontrol výpočtov",
+  "Porovnanie a kontroly bežali na mojich vlastných exportoch a na hraničných prípadoch, december 2026.",
+  "Každý nákup má vlastný dátum oslobodenia od dane. Všetky zobrazené dáta sú vymyslené.",
+  "Problém",
+  "Zisk z akcií držaných viac ako rok môže byť na Slovensku oslobodený od dane. Pri pravidelnom nakupovaní má jedna akcia veľa dátumov nákupu a každý predaj treba spárovať najprv s najstaršími kusmi. <b>Robiť to ručne pri dvoch brokeroch je pomalé a ľahko sa v tom spraví chyba.</b>",
+  "Proces",
+  "Päť krokov od exportu brokera po číslo do daňového priznania.",
+  "Import",
+  "Exporty z XTB a Trading 212",
+  "Čistenie",
+  "Odstrániť duplicity, zjednotiť dátumy, prepočítať na eurá",
+  "Párovanie",
+  "Ku každému predaju najstarší nákup",
+  "Pravidlá",
+  "Ročný test, pravidlá dane a dividend",
+  "Výstup",
+  "Čísla do daňového priznania podľa rokov",
+  "Od potreby k pravidlu",
+  "Čo som potreboval",
+  "Pravidlo v appke",
+  "Ako sa to overilo",
+  "Vedieť, čo môžem predať bez dane",
+  "Nákup je oslobodený odo dňa po prvom výročí",
+  "Hraničné prípady, napríklad 29. február",
+  "Správny zisk z každého predaja",
+  "Najprv najstaršie kusy, za každého brokera zvlášť",
+  "Druhý výpočet napísaný v Pythone",
+  "Bezpečne načítať ten istý súbor dvakrát",
+  "Každý obchod sa rozpozná podľa ID od brokera",
+  "Druhý import skutočných exportov nič nepridal",
+  "Nechať si financie v súkromí",
+  "Obchody sú uložené len v zariadení, na webe beží demo",
+  "Demo neukladá obchody",
+  "Rozhodnutia a kompromisy",
+  "Bez servera",
+  "Obchody a sumy sú uložené len v telefóne alebo počítači.",
+  "Nevýhoda: zariadenia sa nesynchronizujú, dáta sa prenášajú súborom so zálohou.",
+  "Pri nejasnom zákone upozorniť",
+  "Niektoré produkty do oslobodenia jasne nezapadajú. Appka ich označí na overenie u daňového poradcu.",
+  "Nevýhoda: tieto prípady musí používateľ doriešiť sám.",
+  "Bezplatný zdroj cien",
+  "Zdroj povoľuje 25 dotazov denne, preto sa aktualizujú len akcie, ktoré práve držím.",
+  "Nevýhoda: história je týždenná, takže výnosy sú len približné.",
+  "Najdôležitejšia chyba",
+  "<b>Obaja brokeri exportujú časy v UTC.</b> Obchod tesne po polnoci na Slovensku mal dátum predchádzajúceho dňa, čo mohlo posunúť oslobodenie od dane o deň. Appka teraz počíta so slovenskými kalendárnymi dňami, uložené obchody sa opravili a porovnanie prebehlo znova.",
+  "Ako som pracoval s AI",
+  "Väčšinu kódu napísala AI. Ja som určil požiadavky, dodal skutočné exporty a rozhodoval o prioritách. Hlavné výpočty prešli až vtedy, keď sedeli s druhým, samostatne napísaným výpočtom.",
+  "Čo som si z toho odniesol",
+  "Spísanie pravidiel si vyžiadalo viac premýšľania než tvorba obrazoviek. Najužitočnejšie boli testy na skutočných súboroch, lebo ukážkové dáta tie nepríjemné prípady neobsahovali."
+ ],
+ "de": [
+  "← Portfolio",
+  "Fallstudie · Eigenes Projekt · Dezember 2026",
+  "Vom Broker-Export zu Zahlen für die Steuererklärung",
+  "Ich investiere über zwei Broker. Keiner der Exporte zeigte mir, welche Aktien ich in der Slowakei schon steuerfrei verkaufen kann. Ich habe die Regeln festgelegt, den Prozess entworfen und mit KI-Tools eine App gebaut, die das für jeden einzelnen Kauf beantwortet.",
+  "Live-Demo öffnen",
+  "E-Mail schreiben",
+  "2",
+  "Broker mit unterschiedlichen Dateiformaten",
+  "118 / 118",
+  "Verkaufssummen nach Aktie, Broker und Jahr stimmten mit einer zweiten Berechnung überein",
+  "≤ 0,003 €",
+  "größte Abweichung bei einer einzelnen Summe",
+  "127",
+  "automatisierte Prüfungen der Berechnungen",
+  "Vergleich und Prüfungen mit meinen eigenen Broker-Exporten und mit Grenzfällen, Dezember 2026.",
+  "Jeder Kauf mit eigenem Datum der Steuerfreiheit (App-Ansicht auf Englisch). Alle gezeigten Daten sind erfunden.",
+  "Das Problem",
+  "In der Slowakei kann der Gewinn aus Aktien, die länger als ein Jahr gehalten werden, steuerfrei sein. Bei regelmäßigen Käufen hat eine Aktie viele Kaufzeitpunkte, und jeder Verkauf muss zuerst den ältesten Stücken zugeordnet werden. <b>Von Hand ist das bei zwei Brokern langsam und fehleranfällig.</b>",
+  "Der Prozess",
+  "Fünf Schritte von der Broker-Datei bis zur Zahl für die Steuer.",
+  "Import",
+  "Exporte von XTB und Trading 212",
+  "Bereinigen",
+  "Duplikate entfernen, Datumsangaben vereinheitlichen, in Euro umrechnen",
+  "Zuordnen",
+  "Jedem Verkauf den ältesten Kauf zuordnen",
+  "Regeln anwenden",
+  "Ein-Jahres-Test, Steuer- und Dividendenregeln",
+  "Bericht",
+  "Zahlen für die Steuererklärung nach Jahren",
+  "Vom Bedarf zur Regel",
+  "Was ich brauchte",
+  "Regel in der App",
+  "Wie es geprüft wurde",
+  "Wissen, was ich steuerfrei verkaufen kann",
+  "Ein Kauf ist ab dem Tag nach seinem ersten Jahrestag steuerfrei verkäuflich",
+  "Grenzfälle wie der 29. Februar",
+  "Korrekter Gewinn je Verkauf",
+  "Älteste Stücke zuerst, je Broker getrennt",
+  "Zweite Berechnung in Python",
+  "Dieselbe Datei gefahrlos zweimal importieren",
+  "Jeder Trade wird an seiner Broker-ID erkannt",
+  "Zweiter Import echter Exporte fügte nichts hinzu",
+  "Meine Finanzen privat halten",
+  "Trades werden nur auf dem Gerät gespeichert, öffentlich läuft eine Demo",
+  "Der Demo-Modus speichert keine Trades",
+  "Entscheidungen und Kompromisse",
+  "Kein Server",
+  "Trades und Beträge liegen nur auf dem Handy oder Laptop.",
+  "Der Nachteil: Geräte synchronisieren sich nicht, Daten wandern per Backup-Datei.",
+  "Warnen, wenn das Gesetz unklar ist",
+  "Manche Produkte fallen nicht eindeutig unter die Steuerbefreiung. Die App markiert sie zur Klärung mit einem Steuerberater.",
+  "Der Nachteil: Diese Fälle muss der Nutzer selbst klären.",
+  "Kostenlose Kursdaten",
+  "Die Quelle erlaubt 25 Abfragen pro Tag, daher werden nur aktuell gehaltene Aktien aktualisiert.",
+  "Der Nachteil: Die Historie ist wöchentlich, Renditen sind daher nur Näherungswerte.",
+  "Der wichtigste Fehler",
+  "<b>Beide Broker exportieren Zeiten in UTC.</b> Ein Trade kurz nach Mitternacht in der Slowakei trug das Datum des Vortags, was die Steuerfreiheit um einen Tag verschieben konnte. Die App rechnet jetzt mit slowakischen Kalendertagen, gespeicherte Trades wurden korrigiert und der Vergleich lief erneut.",
+  "Wie ich mit KI gearbeitet habe",
+  "Den Großteil des Codes hat KI geschrieben. Ich habe die Anforderungen festgelegt, echte Exporte geliefert und die Prioritäten bestimmt. Die Kernberechnungen wurden erst akzeptiert, als sie mit einer zweiten, separat geschriebenen Berechnung übereinstimmten.",
+  "Was ich daraus mitnehme",
+  "Die Regeln aufzuschreiben kostete mehr Denkarbeit als die Gestaltung der Oberfläche. Am nützlichsten waren Tests mit echten Dateien, weil Beispieldaten die unangenehmen Fälle nie enthielten."
+ ]
+};
+  const TITLE = { en: document.title, sk: 'Prípadová štúdia: FIFO tracker portfólia a daní | Michal Kubičár', de: 'Fallstudie: FIFO-Portfolio- und Steuer-Tracker | Michal Kubičár' };
+  const ALT = { en: document.getElementById('lg').alt, sk: 'Obrazovka trackera s nákupmi a dátumom, od ktorého je každý oslobodený od dane, ukážkové dáta', de: 'Tracker-Ansicht mit Käufen und dem Datum, ab dem jeder steuerfrei ist, Beispieldaten' };
+  const KEY = 'mk-portfolio-lang'; // shared with the home page
+  const nodes = [...document.querySelectorAll('[data-t]')];
+  TR.en = nodes.map((n) => n.innerHTML);
+  const buttons = [...document.querySelectorAll('.langs button')];
+  function apply(lang) {
+    const app = lang === 'sk' ? 'sk' : 'en'; // the tracker itself has no German version
+    nodes.forEach((n, i) => { n.innerHTML = TR[lang][i]; });
+    document.documentElement.lang = lang;
+    document.title = TITLE[lang];
+    document.querySelector('.langs').setAttribute('aria-label', { en: 'Language', sk: 'Jazyk', de: 'Sprache' }[lang]);
+    document.getElementById('demo').href = '../fifo-tracker/?demo=1&lang=' + app;
+    const img = document.getElementById('lg');
+    if (!img.src.endsWith('lots-' + app + '.webp')) img.src = 'lots-' + app + '.webp';
+    img.alt = ALT[lang];
+    document.getElementById('sm').srcset = 'lots-mobile-' + app + '.webp';
+    buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
+  }
+  const known = (l) => ['en', 'sk', 'de'].includes(l);
+  let lang = 'en';
+  try {
+    const url = new URLSearchParams(location.search).get('lang');
+    const saved = localStorage.getItem(KEY);
+    lang = known(url) ? url : known(saved) ? saved : 'en';
+  } catch (e) { /* storage blocked: stay on EN */ }
+  if (lang !== 'en') apply(lang);
+  buttons.forEach((b) => b.addEventListener('click', () => {
+    try { localStorage.setItem(KEY, b.dataset.lang); } catch (e) { /* ignore */ }
+    if (new URLSearchParams(location.search).has('lang')) history.replaceState(null, '', location.pathname);
+    apply(b.dataset.lang);
+  }));
+})();
+</script>
+</body></html>
